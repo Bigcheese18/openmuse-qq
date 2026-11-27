@@ -19,7 +19,7 @@
 
 两条路用同一套关键词规则和截止时间算法（[`src/todo-rules.mjs`](src/todo-rules.mjs)），写出的 `todos.json` 字段一样，Muse 读文件、调空间接口导入的方式一样，见 [docs/SPACE.md](docs/SPACE.md)。都不调大模型 API，不需要 Anthropic API Key；标题总结和去重是空间导入时做的。
 
-B 路对在收的群还多做四件事：展开合并转发（里面的通知各自变成待办）、定时拉群公告（也按关键词变成待办）、下载照片给 Muse 看图、撤回时给对应的待办标上 `recalled_at`。另外写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、图片（`data/images/`）、群列表（`data/groups.json`）和运行状态（`data/status.json`）。格式和 Muse 要配合的地方见 [docs/SPACE.md](docs/SPACE.md)。
+B 路推荐的用法是：Muse 每次同步用 `node src/main.mjs new` 读上次之后的**全部新消息**，自己逐条判断哪些是通知、作业、活动，再总结进空间，不靠关键词（见 [docs/SPACE.md](docs/SPACE.md#b-路muse-每次同步怎么读)）。B 路对在收的群还多做四件事：展开合并转发（里面的通知各自变成待办）、定时拉群公告（也按关键词变成待办）、下载照片给 Muse 看图、撤回时给对应的待办标上 `recalled_at`。另外写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、图片（`data/images/`）、群列表（`data/groups.json`）和运行状态（`data/status.json`）。格式和 Muse 要配合的地方见 [docs/SPACE.md](docs/SPACE.md)。
 
 ## 部署
 
@@ -54,6 +54,7 @@ A 路的步骤见 [docs/DEPLOY.md](docs/DEPLOY.md#3-a-路完整-openqq--listener
 | 命令 | 作用 | 对应 A 路 |
 | --- | --- | --- |
 | `scripts/run.sh` | 启动（虚拟屏幕、可选 VNC、QQ、收消息），等于 `node src/main.mjs start` 加上屏幕 | OpenQQ + `node listener.mjs` |
+| `node src/main.mjs new [--since 游标] [--text]` | 读上次之后的所有新消息（含转发、图片路径、群公告、撤回）和新游标，Muse 每次同步用 | listener 的 `messages.jsonl` |
 | `node src/main.mjs groups` | 列出这个号加入的群：`群号 \| 群名 \| 人数 \| 在收/不收`（登录过一次才有） | `node getgroups.mjs` |
 | `node src/main.mjs replay [天数]` | 按关键词规则把已保存的消息重新过一遍，补进 `todos.json`（改了关键词后用） | `node replay.mjs` |
 | `node src/main.mjs doctor` | 检查 QQ、原生引导器和配置 | — |

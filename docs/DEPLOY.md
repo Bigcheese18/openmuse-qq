@@ -148,6 +148,7 @@ node src/main.mjs groups
 - [ ] `data/todos.json` 多出「测试 作业 明天交」那条，字段和 A 路一样，`due` 是北京时间的明天。
 - [ ] 停 A 路到起 B 路之间别人发的消息也补进来了（QQ 登录后会补推离线消息）。
 - [ ] `data/status.json` 的 `state` 是 `online`。
+- [ ] `node src/main.mjs new --text` 列出刚才那几条，最后一行有 `cursor=`；带上这个游标再读一次，没有重复的。
 - [ ] 合并转发：在测试群转发一段含「作业」的聊天记录，jsonl 那条有 `forwarded`，`todos.json` 多出 `…#1` 这样的待办。
 - [ ] 图片：发一张截图（不是表情包），`data/images/今天/` 里有这张图，jsonl 那条有 `images`。
 - [ ] 群公告：启动 20 秒后、之后每 30 分钟拉一次；在收群最近 14 天的公告出现在 jsonl（`"kind":"notice"`），含关键词的进了 `todos.json`。日志里出现 `群公告 [...]`。

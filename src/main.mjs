@@ -13,12 +13,17 @@ import { createOutbox, dayInZone } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
 import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
+import { readNew, renderText } from './reader.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   config: { type: 'string', default: process.env.OPENMUSE_CONFIG ?? join(projectDir, 'config', 'openmuse-qq.json') },
   data: { type: 'string', default: process.env.OPENMUSE_DATA_DIR ?? join(projectDir, 'data') },
   verbose: { type: 'boolean', default: process.env.OPENMUSE_VERBOSE === '1' },
+  since: { type: 'string', default: '' },
+  hours: { type: 'string', default: '24' },
+  limit: { type: 'string', default: '500' },
+  text: { type: 'boolean', default: false },
 } });
 const dataDir = resolve(values.data);
 
@@ -166,8 +171,25 @@ function replay(config, days) {
   console.log(`scanned ${scanned} group messages in ${files.length} files, added ${added} todos, total ${todos.count}`);
 }
 
+// `new`: what Muse reads at each sync. JSON by default; --text gives one readable line per message and the cursor last.
+function printNew(config) {
+  const number = (value, name, min, max) => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} 必须是 ${min}..${max} 的整数`);
+    return n;
+  };
+  const result = readNew(dataDir, { since: values.since, hours: number(values.hours, 'hours', 1, 24 * 3650),
+    limit: number(values.limit, 'limit', 1, 100000), timeZone: config.timezone });
+  if (!values.text) { console.log(JSON.stringify(result)); return; }
+  if (result.lines.length) console.log(renderText(result.lines));
+  if (result.gap) console.log('# 注意：游标指向的文件已过期删除，从现存最早的文件读起，中间可能漏了消息');
+  console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}`);
+}
+
 const usage = `用法: openmuse-qq <命令>
   start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl，通知类消息记到 <数据目录>/todos.json
+  new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
+                 每次最多 --limit 条（默认 500），more=true 时带上新游标再读
   groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
   replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json
   doctor         检查 QQ、原生引导器和配置
@@ -184,6 +206,7 @@ try {
       qqRunning: isQQProcessRunning(), groups: config.groups.length ? config.groups : 'all', timezone: config.timezone,
       keepDays: config.keepDays, webhook: Boolean(config.webhook.url), dataDir }, null, 2));
   } else if (command === 'groups') printGroups();
+  else if (command === 'new') printNew(config);
   else if (command === 'replay') {
     const days = positionals[1] === undefined ? 0 : Number(positionals[1]);
     if (!Number.isInteger(days) || days < 0) throw new Error('用法: openmuse-qq replay [天数]');
