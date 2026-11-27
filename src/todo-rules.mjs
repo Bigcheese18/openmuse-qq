@@ -21,11 +21,63 @@ const shift = ({ y, m, d }, days) => {
   return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
 };
 
+// Words that name a different day than 今天; a 今天 deadline stops at the first of these.
+const DATE_WORD_RE = /今晚|明天|后天|下下周|下周|本周|下个月|\d{1,2}月\d{1,2}[日号]/;
+const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+
+// Clock times in a slice of text, converted to 24-hour HH:MM.
+// A time inherits the nearest period （上午/下午/晚上/中午/凌晨/早上） mentioned before it;
+// 下午/晚上/中午 add 12 when the hour is under 12, 上午/凌晨/早上 stay.
+// 晚上12点 is midnight, written 24:00 (the import maps it to 23:59, like 今晚12点）.
+function extractTimes(slice) {
+  const markers = [];
+  const markerRe = /(今天)?\s*(上午|下午|晚上|中午|凌晨|早上)/g;
+  let mm;
+  while ((mm = markerRe.exec(slice))) markers.push({ index: mm.index, period: mm[2] });
+  const out = [];
+  const convert = (index, hour, minute) => {
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return;
+    let period = null;
+    for (const mk of markers) {
+      if (mk.index < index) period = mk.period;
+      else break;
+    }
+    let h = hour;
+    if (period && (period === '下午' || period === '晚上' || period === '中午') && h < 12) h += 12;
+    if (period === '晚上' && h === 12) h = 24;
+    out.push(`${pad(h)}:${pad(minute)}`);
+  };
+  const colonRe = /(\d{1,2})\s*[:：]\s*(\d{1,2})/g;
+  let cm;
+  while ((cm = colonRe.exec(slice))) convert(cm.index, +cm[1], +cm[2]);
+  const dianRe = /(\d{1,2})\s*点(?:\s*(\d{1,2})\s*分|半)?/g;
+  let dm;
+  while ((dm = dianRe.exec(slice))) {
+    const minute = dm[2] !== undefined ? +dm[2] : (dm[0].includes('半') ? 30 : 0);
+    convert(dm.index, +dm[1], minute);
+  }
+  return out;
+}
+
 // Due date of a notice, relative to when the message was sent (not when this code runs).
-// Returns { due: 'YYYY-MM-DD' (optionally with ' 24:00' or ' 晚') | null, label: the words it came from | null }.
+// Returns { due: 'YYYY-MM-DD' (optionally with ' HH:MM', ' 24:00' or ' 晚') | null, label: the words it came from | null }.
 export function extractDue(text, sentAtMs, timeZone = DEFAULT_TZ) {
   const today = dateIn(sentAtMs, timeZone);
   if (/今晚\s*12\s*点|今晚\s*24\s*点|截止今晚/.test(text)) return { due: fmt(today) + ' 24:00', label: '今晚12点前' };
+  const todayIdx = text.indexOf('今天');
+  if (todayIdx >= 0) {
+    // Only the 今天 part counts, up to the next date word, so a 明天 time is not read as 今天.
+    const rest = text.slice(todayIdx);
+    const next = rest.slice(2).search(DATE_WORD_RE);
+    const segment = next >= 0 ? rest.slice(0, 2 + next) : rest;
+    const times = extractTimes(segment);
+    if (times.length) {
+      const earliest = times.reduce((a, b) => (toMin(a) <= toMin(b) ? a : b));
+      return { due: fmt(today) + ' ' + earliest, label: '今天 ' + earliest };
+    }
+    // 今天 with no clock time counts only when no other date word is named.
+    if (!DATE_WORD_RE.test(text)) return { due: fmt(today), label: '今天' };
+  }
   if (/今晚/.test(text)) return { due: fmt(today) + ' 晚', label: '今晚' };
   if (/明天/.test(text)) return { due: fmt(shift(today, 1)), label: '明天' };
   if (/下下周/.test(text)) return { due: fmt(shift(today, 14)), label: '下下周' };
