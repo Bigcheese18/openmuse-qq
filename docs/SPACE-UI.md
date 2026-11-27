@@ -200,3 +200,16 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 3. 确认 `in_calendar` 变化时日历会随之更新（立即写入，或由 Muse 在下次同步时写入）。
 4. 确认用户删除的待办不会被再次导入（第 4 节）。
 5. 可选：实现 `listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`，页面上对应的部分会自动出现。
+
+## 7. 部署到 Muse 空间
+
+Muse 空间（web_fullstack）自带后端和数据库，页面直接调用空间的服务端函数，不走 HTTP。部署步骤：
+
+1. 把 `space/index.html` 放进空间的前端。做法是告诉你的 Muse：把仓库里的这个文件换到空间里，让页面里的 `call()` 调用空间的服务端函数，而不是发 HTTP 请求。
+2. 空间后端实现第 2 节的 7 个基本接口（`listtodos`、`getsyncstatus`、`requestsync`、`addtodo`、`updatetodo`、`settodostatus`、`deletetodo`）。Muse 空间通常已经有这些接口；没有时按第 2 节补上。`updatetodo` 必须接受 `in_calendar` 和成对出现的 `due_date` / `due_time`，只改传来的字段，返回整条记录。
+3. 同步流程（第 4 节）由 Muse 的定时任务驱动：每 30 分钟跑一次。`requestsync` 发起后，Muse 的 agent 在部署机器上执行 `node src/main.mjs new --since <游标>`，AI 逐条判断后由 `importlistenertodos` 只新增导入。游标保存在后端。
+4. 4 个可选接口（`listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`）按需实现。注意：**空间后端连不上部署机器**，不能直接读 `data/` 或执行 `watch`，要用 agent 中转：
+   - `getlistenerstatus` / `listgroups`：读同步时缓存的数据。新增一个 `updatelistenerstate` 动作供同步时写入部署机器上 `data/status.json` 和 `data/groups.json` 的内容（`host` 显示部署机器的名字，如 `ev`）。缓存每 30 分钟随同步更新。
+   - `savegroups`：收到新名单后先保存为待应用，并触发一次 agent 同步任务，由 agent 在部署机器上执行 `node src/main.mjs watch …` 应用，应用完更新缓存。不是立刻生效，一般几分钟内完成。
+   - `listsynclog`：读后端自己记的同步和运维日志，同步完成、名单变更、登录状态变化时写一条，新的在前。
+5. 没有实现可选接口时，页面会自动隐藏对应部分（「读取哪些群」只显示说明，「在听」只显示同步状态，不显示「运行记录」），7 个基本接口不受影响。
