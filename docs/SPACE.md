@@ -2,6 +2,7 @@
 
 > 待办只在 Muse 的空间里看（Space，slug `qqqun-dai-ban-jian-ting-2`）。仓库里没有任何查看界面。
 > 空间本身是 Muse 的全栈应用（前端 + 数据库 + 服务端接口），导不出单文件；改部署只改 OpenQQ 和监听器这两头，空间那头不用动。
+> 新版页面（`space/index.html`）的接口、字段、导入规则和按钮清单见 [SPACE-UI.md](SPACE-UI.md)。
 
 ## 链路总览
 

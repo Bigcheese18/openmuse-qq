@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QQ 群待办</title>
+<style>
+/* QQ 群待办 · 前端（单文件，无构建）。接口与字段：docs/SPACE-UI.md。
+   Layout: one 720px reading column. Status line → filter tiles (the counts ARE the filters) → add row → todo list
+   with tear-off-calendar date blocks and a calendar button → activities → folded group picker → folded run log. */
+:root {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f5f7fa;
+  --line: #dde3ea;
+  --fg: #17202b;
+  --muted: #5d6a79;
+  --accent: #0b5cad;
+  --accent-fg: #ffffff;
+  --accent-soft: #e3eefa;
+  --ok: #1d7f4e;
+  --ok-soft: #e1f2e9;
+  --warn: #9a5a00;
+  --warn-soft: #fbefd9;
+  --danger: #b8382a;
+  --danger-soft: #fbe5e2;
+  --shadow: 0 1px 2px rgb(23 32 43 / .06);
+  --knob: #ffffff;
+  --font-text: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --surface: #161d25; --surface-2: #1c242e; --line: #2a3542; --fg: #e6ecf2; --muted: #93a1b0;
+    --accent: #5aa2ef; --accent-fg: #0b1520; --accent-soft: #16304b; --ok: #4cc38a; --ok-soft: #14301f;
+    --warn: #e5a54b; --warn-soft: #33260f; --danger: #ef7a6c; --danger-soft: #3a1c18; --shadow: none; --knob: #e6ecf2; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #161d25; --surface-2: #1c242e; --line: #2a3542; --fg: #e6ecf2; --muted: #93a1b0;
+  --accent: #5aa2ef; --accent-fg: #0b1520; --accent-soft: #16304b; --ok: #4cc38a; --ok-soft: #14301f;
+  --warn: #e5a54b; --warn-soft: #33260f; --danger: #ef7a6c; --danger-soft: #3a1c18; --shadow: none; --knob: #e6ecf2; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font-text); }
+.page { max-width: 760px; margin: 0 auto; padding-block: 20px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 28px; }
+h1, h2 { margin: 0; text-wrap: balance; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+/* Status line */
+.top { display: grid; gap: 6px; }
+.top-row { display: flex; align-items: flex-start; gap: 12px; }
+.title-block { margin-right: auto; display: grid; gap: 2px; min-width: 0; }
+.top h1 { font-size: 22px; font-weight: 700; }
+.today { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--muted); font-size: 14px; }
+.today b { color: var(--fg); font-size: 17px; font-weight: 700; }
+.today .tag { font-size: 12px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0 8px; }
+.live { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
+.live b { color: var(--fg); font-weight: 500; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.dot.off { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.dot.wait { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.sync-error { color: var(--danger); }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary:hover { color: var(--accent-fg); filter: brightness(1.08); }
+.note { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+
+/* Filter tiles */
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.tile { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.tile .n { font-size: 30px; line-height: 1; font-weight: 600; }
+.tile .l { font-size: 13px; color: var(--muted); }
+.tile[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.tile[aria-pressed="true"] .l { color: inherit; opacity: .8; }
+.tile.open .n { color: var(--danger); }
+.tile.done .n { color: var(--ok); }
+.tile[aria-pressed="true"] .n { color: inherit; }
+
+/* Add row: folded into one line until needed */
+.add-toggle { width: 100%; border: 1px dashed var(--line); background: transparent; color: var(--accent); border-radius: 10px; padding: 10px 12px; font-size: 14px; text-align: left; }
+.add-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
+.add { display: flex; gap: 8px; flex-wrap: wrap; }
+.add input[type="text"] { flex: 1 1 220px; min-width: 0; }
+.field { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; font-size: 14px; }
+.field:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Lists */
+.section { display: grid; gap: 10px; }
+.section h2 { font-size: 16px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; }
+.section h2 small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.group-label { font-size: 12px; color: var(--muted); letter-spacing: .08em; margin-top: 6px; display: flex; gap: 6px; align-items: baseline; }
+.group-label b { color: var(--fg); font-weight: 600; letter-spacing: .04em; }
+.group-label.urgent b { color: var(--warn); }
+.banner { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; border-radius: 10px; padding: 9px 12px; background: var(--danger-soft); color: var(--danger); font-size: 13.5px; }
+.banner span:last-child { margin-left: auto; }
+.today .sum { color: var(--muted); }
+.today .sum b { font-size: inherit; color: var(--fg); font-weight: 600; }
+#refresh[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.item { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 12px 14px; align-items: start; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.item.is-done { opacity: .62; }
+.item.is-done .title { text-decoration: line-through; text-decoration-color: var(--muted); }
+.item.is-expired { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+
+.check { width: 24px; height: 24px; margin-top: 14px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); display: grid; place-items: center; padding: 0; }
+.check:hover { border-color: var(--ok); }
+.check svg { width: 14px; height: 14px; opacity: 0; }
+.check[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+.check[aria-pressed="true"] svg { opacity: 1; }
+.check path { fill: none; stroke: var(--surface); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Tear-off desk calendar: month band, big day, weekday */
+.cal { width: 52px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); text-align: center; background: var(--surface-2); }
+.cal .m { display: block; background: var(--accent); color: var(--accent-fg); font-size: 11px; line-height: 18px; letter-spacing: .06em; }
+.cal .d { display: block; font-size: 26px; line-height: 30px; font-weight: 700; }
+.cal .w { display: block; font-size: 11px; color: var(--muted); line-height: 16px; padding-bottom: 3px; }
+.cal.none .m { background: var(--line); color: var(--muted); }
+.is-expired .cal .m { background: var(--danger); }
+
+.body { display: grid; gap: 6px; min-width: 0; }
+.title { font-size: 16px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: var(--muted); }
+.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 8px; font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.chip.src { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.chip.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.chip.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.chip.credit { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.chip.example { border-style: dashed; }
+.todo .body { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.todo .title, .todo .quote { grid-column: 1 / -1; }
+.actions { display: flex; gap: 4px; align-items: center; }
+.actions .spacer { flex: 1; }
+.cal-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent); background: var(--surface); color: var(--accent);
+  border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.cal-btn:hover { background: var(--accent-soft); }
+.cal-btn svg { width: 14px; height: 14px; flex: none; }
+.cal-btn.added { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
+.cal-btn[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.schedule { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
+.schedule span { flex: 1 1 100%; }
+.schedule input { flex: 1 1 180px; min-width: 0; }
+.item.editing { grid-template-columns: 24px auto minmax(0, 1fr); }
+.link { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
+.link:hover { background: var(--surface-2); color: var(--fg); }
+.link.danger:hover { color: var(--danger); }
+
+.due { text-align: right; display: grid; gap: 2px; justify-items: end; min-width: 64px; }
+.due .left { font-size: 30px; line-height: 1; font-weight: 600; }
+.due .left small { font-size: 14px; font-weight: 500; margin-left: 2px; color: var(--muted); }
+.due .at { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.due.soon .left { color: var(--warn); }
+.due.past .left { color: var(--danger); font-size: 18px; }
+
+.confirm { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--danger-soft); font-size: 13.5px; }
+.confirm .btn.primary { background: var(--danger); border-color: var(--danger); }
+.edit { display: grid; gap: 8px; }
+.edit .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.edit input[type="text"] { flex: 1 1 200px; min-width: 0; }
+
+.error { display: grid; gap: 10px; justify-items: center; padding: 24px 16px; text-align: center; color: var(--danger); border: 1px dashed var(--line); border-radius: 12px; }
+.empty { padding: 28px 16px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 12px; }
+
+/* Activities share the date block, without the checkbox */
+.item.activity { grid-template-columns: auto minmax(0, 1fr); }
+
+/* Which groups are read: rarely needed, so it stays folded */
+details.groups { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+details.groups summary { padding: 12px 14px; cursor: pointer; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; list-style: none; }
+details.groups summary::-webkit-details-marker { display: none; }
+.g-title { font-weight: 700; font-size: 16px; }
+.g-sub { color: var(--muted); font-size: 13px; }
+.g-open { margin-left: auto; color: var(--accent); font-size: 13px; }
+.g-body { padding: 0 14px 14px; display: grid; gap: 10px; }
+.g-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.g-tools input { flex: 1 1 180px; min-width: 0; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.g-list { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.g-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+.g-row:first-child { border-top: 0; }
+.g-name { font-weight: 500; overflow-wrap: anywhere; }
+.g-meta { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.switch { width: 44px; height: 26px; border-radius: 999px; border: 0; background: var(--line); position: relative; padding: 0; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
+.switch[aria-checked="true"] { background: var(--ok); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); }
+.g-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.g-foot .g-changed { margin-right: auto; font-size: 13px; color: var(--warn); }
+.g-empty { padding: 16px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* Run log */
+details.log { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+details.log summary { padding: 12px 14px; cursor: pointer; font-weight: 500; display: flex; gap: 8px; align-items: baseline; list-style: none; }
+details.log summary::-webkit-details-marker { display: none; }
+details.log summary::before { content: "▸"; color: var(--muted); }
+details.log[open] summary::before { content: "▾"; }
+details.log summary small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.log ol { list-style: none; margin: 0; padding: 0 14px 14px; display: grid; gap: 8px; }
+.log li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; font-size: 14px; }
+.log time { color: var(--muted); font-size: 13px; padding-top: 1px; }
+.log .machine { padding: 0 14px 14px; font-size: 13px; color: var(--muted); }
+
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; box-shadow: 0 6px 20px rgb(0 0 0 / .2); }
+.toast button { background: none; border: 0; color: inherit; font-weight: 700; padding: 4px 8px; border-radius: 6px; }
+.toast button:hover { background: color-mix(in srgb, var(--bg) 18%, transparent); }
+
+@media (max-width: 600px) {
+  body { font-size: 15px; }
+  .page { gap: 22px; padding-block: 12px 40px; }
+  .top h1 { font-size: 20px; }
+  /* Filter tiles stay reachable while scrolling a long list */
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+  .tiles { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
+    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left, 0px))) calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+    padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }
+  .tile { padding: 8px 4px; text-align: center; justify-items: center; min-height: 56px; align-content: center; }
+  .tile .n { font-size: 22px; }
+  .tile .l { font-size: 12px; white-space: nowrap; }
+  /* iOS zooms into inputs under 16px */
+  .field { font-size: 16px; padding: 9px 12px; }
+  .add input[type="datetime-local"] { flex: 1 1 150px; min-width: 0; }
+  .add .btn { padding: 9px 18px; font-size: 16px; }
+
+  /* Todo card: date | title + days left | check, then quote, source and actions across the full width */
+  .item { padding: 12px; gap: 6px 12px; border-radius: 14px; }
+  .item.todo { grid-template-columns: 48px minmax(0, 1fr) 40px;
+    grid-template-areas: "cal title check" "cal due check" "quote quote quote" "meta meta meta" "actions actions actions" "confirm confirm confirm"; }
+  .todo .body { display: contents; }
+  .todo .cal { grid-area: cal; width: 48px; align-self: start; }
+  .todo .title { grid-area: title; font-size: 16px; }
+  .todo .due { grid-area: due; display: flex; align-items: baseline; gap: 6px; justify-items: start; text-align: left; min-width: 0; }
+  .todo .due .left { font-size: 15px; font-weight: 700; }
+  .todo .due .left small { font-size: 13px; }
+  .todo .due.past .left { font-size: 14px; }
+  .todo .quote { grid-area: quote; margin-top: 4px; }
+  .todo .meta { grid-area: meta; }
+  .todo .actions { grid-area: actions; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+  .todo .confirm { grid-area: confirm; }
+  .todo .check { grid-area: check; justify-self: end; width: 34px; height: 34px; margin-top: 0; }
+  .todo .check svg { width: 18px; height: 18px; }
+  .link { padding: 8px 14px; font-size: 14px; min-height: 36px; }
+  .confirm .btn { padding: 8px 16px; }
+  .item.editing { grid-template-columns: 48px minmax(0, 1fr); }
+  .item.editing > span:first-child { display: none; }
+  .item.editing .cal { width: 48px; }
+  .edit .btn { padding: 8px 18px; }
+  .cal .d { font-size: 24px; line-height: 28px; }
+
+  .item.activity { grid-template-columns: 48px minmax(0, 1fr); }
+  .item.activity .cal { width: 48px; }
+  .chip { font-size: 12.5px; padding: 2px 9px; }
+  .cal-btn { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+  .todo .schedule { grid-area: confirm; }
+  .schedule .btn { padding: 8px 16px; }
+  details.groups summary { padding: 14px 12px; }
+  .g-body { padding: 0 12px 12px; }
+  .seg button { padding: 8px 14px; font-size: 14px; }
+  .g-row { padding: 12px; }
+  .today b { font-size: 16px; }
+  details.log summary { padding: 14px 12px; }
+  .log ol { padding: 0 12px 12px; }
+  .log .machine { padding: 0 12px 12px; }
+  .toast { left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); transform: none; justify-content: space-between; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .item, .tile, .check, .switch { transition: background-color .15s, border-color .15s, opacity .2s; }
+  .switch::after { transition: transform .15s; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="top-row">
+      <div class="title-block">
+        <h1>QQ 群待办</h1>
+        <p class="today" id="today"></p>
+      </div>
+      <button class="btn" id="refresh" type="button" style="flex: none">刷新</button>
+    </div>
+    <div class="live" id="live"></div>
+    <p class="note" id="mode-note" hidden></p>
+  </header>
+
+  <nav class="tiles" id="tiles" aria-label="按状态筛选"></nav>
+
+  <button class="add-toggle" type="button" id="add-toggle" aria-expanded="false" aria-controls="add-form">＋ 自己加一条待办</button>
+  <form class="add" id="add-form" autocomplete="off" hidden>
+    <input class="field" type="text" id="add-title" placeholder="比如：周四前交实验报告" aria-label="待办内容" required>
+    <input class="field" type="datetime-local" id="add-due" aria-label="截止时间（可不填）">
+    <button class="btn primary" type="submit">添加</button>
+    <button class="btn" type="button" id="add-cancel">取消</button>
+  </form>
+
+  <section class="section" aria-labelledby="todo-heading">
+    <h2 id="todo-heading"><span id="todo-title">待处理</span> <small id="todo-sub"></small></h2>
+    <div id="todo-list"></div>
+  </section>
+
+  <section class="section" id="activities" aria-labelledby="act-heading" hidden>
+    <h2 id="act-heading">活动与第二课堂 <small>不需要打勾的事，按日期排</small></h2>
+    <ul class="list" id="activity-list"></ul>
+  </section>
+
+  <details class="groups" id="groups">
+    <summary><span class="g-title">读取哪些群</span><span class="g-sub" id="groups-sub"></span><span class="g-open" id="groups-open">管理</span></summary>
+    <div class="g-body">
+      <div class="g-tools">
+        <input class="field" type="search" id="group-search" placeholder="搜群名或群号" aria-label="搜群名或群号">
+        <div class="seg" id="group-view" role="group" aria-label="显示哪些群">
+          <button type="button" data-view="all" aria-pressed="true">全部</button><button type="button" data-view="on" aria-pressed="false">在读</button><button type="button" data-view="off" aria-pressed="false">不读</button>
+        </div>
+      </div>
+      <ul class="g-list" id="group-list"></ul>
+      <div class="g-foot">
+        <span class="g-changed" id="groups-changed"></span>
+        <button class="btn" type="button" id="groups-reset" hidden>还原</button>
+        <button class="btn primary" type="button" id="groups-save" disabled>保存</button>
+      </div>
+      <p class="note">只有打开的群会被读取、交给 Muse 判断。保存后马上按新名单读取，不用重新登录 QQ。</p>
+    </div>
+  </details>
+
+  <details class="log" id="log" hidden>
+    <summary>运行记录 <small id="log-sub"></small></summary>
+    <ol id="log-list"></ol>
+    <div class="machine" id="machine"></div>
+  </details>
+</div>
+<div class="toast" id="toast" role="status" hidden><span id="toast-text"></span><button type="button" id="toast-undo">撤销</button></div>
+
+<script>
+// QQ 群待办 · front end. Contract: docs/SPACE-UI.md in github.com/Bigcheese18/openmuse-qq.
+
+// ============ Connection to the space backend ============
+// The page talks to the backend only through call(op, params). Leave SPACE_API empty to run against the built-in
+// demo backend below; set it (here, or as window.SPACE_API before this script) to the backend's base URL and each
+// operation becomes POST <SPACE_API>/<op> with a JSON body, answered with JSON ({ error } on failure).
+// A platform that calls its server functions differently only needs to change call().
+const SPACE_API = window.SPACE_API || '';
+async function call(op, params = {}) {
+  if (!SPACE_API) return demoCall(op, params);
+  let response;
+  try {
+    response = await fetch(`${SPACE_API.replace(/\/+$/, '')}/${op}`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params),
+    });
+  } catch { throw new Error(`连不上后端（${op}）`); }
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON */ }
+  if (!response.ok || body?.error) throw new Error(body?.error || `${op} 失败（HTTP ${response.status}）`);
+  return body;
+}
+
+// A record from the backend → the shape the page uses (docs/SPACE-UI.md §3). If the backend still uses older
+// field names, map them here; the alternatives below are guesses for common names, not known space fields.
+function fromSpace(r) {
+  const pick = (...names) => names.map(name => r[name]).find(value => value !== undefined && value !== null);
+  const status = pick('status') ?? (r.done === true ? 'done' : 'open');
+  return {
+    id: String(pick('id', '_id')),
+    kind: pick('kind') === 'activity' ? 'activity' : 'todo',
+    title: String(pick('title') ?? ''),
+    detail: String(pick('detail', 'description', 'summary', 'note') ?? ''),
+    due: pick('due', 'dueAt', 'dueDate', 'deadline') ?? null,
+    dueText: pick('dueText', 'due_label', 'dueLabel') ?? null,
+    place: pick('place', 'location') ?? null,
+    status: ['open', 'done', 'expired'].includes(status) ? status : 'open',
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    badges: Array.isArray(r.badges) ? r.badges.map(b => (Array.isArray(b) ? { text: b[0], tone: b[1] } : b)) : [],
+    calendar: Boolean(pick('calendar', 'inCalendar', 'calendarSet')),
+    calendarAt: pick('calendarAt') ?? null,
+    source: r.source ?? (r.group_name || r.groupName ? { groupId: String(pick('group_id', 'groupId') ?? ''), groupName: pick('group_name', 'groupName'),
+      sender: pick('sender') ?? '', sentAt: pick('sentAt', 'created_at') ?? null, messageIds: r.message_id ? [String(r.message_id)] : [] } : null),
+    origin: pick('origin') ?? (r.source || r.group_name ? 'listener' : 'manual'),
+    recalledAt: pick('recalledAt', 'recalled_at') ?? null,
+    userEdited: Boolean(r.userEdited),
+    example: Boolean(r.example),
+  };
+}
+
+// ============ Demo backend: same operations and shapes, kept in memory ============
+const hoursFromNow = h => new Date(Math.ceil((Date.now() + h * 3600000) / 3600000) * 3600000).toISOString();
+const DEMO = {
+  todos: [
+    { id: 't1', kind: 'todo', title: '第三次作业完成', detail: '第3次作业已发布，截止12月7日23点59分。', due: '2026-12-07T23:59:00+08:00', dueText: '12月7日',
+      status: 'open', tags: ['作业'], calendar: true, calendarAt: '2026-12-07T23:59:00+08:00', origin: 'listener',
+      source: { groupId: '820000001', groupName: '25电气2模电群', sender: '学委', sentAt: '2026-11-23T21:22:00+08:00', messageIds: ['820000001:7301'] } },
+    { id: 't2', kind: 'todo', title: '交模电实验三的实验报告', detail: '实验三报告周四晚六点前交到学委邮箱', due: '2026-12-03T18:00:00+08:00', dueText: '周四晚六点前',
+      status: 'open', tags: ['实验'], calendar: true, calendarAt: '2026-12-03T18:00:00+08:00', origin: 'listener', example: true,
+      source: { groupId: '820000005', groupName: '模电实验室通知', sender: '实验室老师', sentAt: '2026-11-26T20:05:00+08:00', messageIds: ['820000005:7302'] } },
+    { id: 't6', kind: 'todo', title: '交本学期团费', detail: '团费今晚之前交给团支书，还没交的抓紧', due: hoursFromNow(6), dueText: '今晚',
+      status: 'open', tags: ['班级'], calendar: false, origin: 'listener', example: true,
+      source: { groupId: '820000004', groupName: '电气2501班', sender: '团支书', sentAt: hoursFromNow(-3), messageIds: ['820000004:7303'] } },
+    { id: 't3', kind: 'todo', title: '在志愿时长统计表里核对自己的时长', detail: '大家有空看一下时长表，有问题私聊我', due: null, dueText: null,
+      status: 'open', tags: ['志愿'], calendar: false, origin: 'listener', example: true,
+      source: { groupId: '820000002', groupName: '26电气与电子工程学院志愿活动群', sender: '志愿部', sentAt: '2026-11-27T18:10:00+08:00', messageIds: ['820000002:7304'] } },
+    { id: 't4', kind: 'todo', title: '第二次作业完成', detail: '第2次作业截止11月23日23点59分', due: '2026-11-23T23:59:00+08:00', dueText: '11月23日',
+      status: 'done', tags: ['作业'], calendar: true, origin: 'listener', example: true,
+      source: { groupId: '820000001', groupName: '25电气2模电群', sender: '学委', sentAt: '2026-11-12T21:00:00+08:00', messageIds: ['820000001:7200'] } },
+    { id: 't5', kind: 'todo', title: '提交体测补测报名表', detail: '需要补测的同学25号前把表交给班长', due: '2026-11-25T12:00:00+08:00', dueText: '25号前',
+      status: 'open', tags: ['班级'], calendar: false, origin: 'listener', example: true, recalledAt: null,
+      source: { groupId: '820000004', groupName: '电气2501班', sender: '班长', sentAt: '2026-11-20T09:30:00+08:00', messageIds: ['820000004:7100'] } },
+    { id: 'a1', kind: 'activity', title: '宪法专题讲座观学活动', detail: '对应 12 月 2 日的宪法法治宣传教育活动，第二课堂具体分值还没公布。',
+      due: '2026-12-02T14:00:00+08:00', place: '逸夫楼二楼第二会议室', status: 'open', badges: [{ text: '已报名', tone: 'ok' }, { text: '有第二课堂分', tone: 'info' }], origin: 'listener' },
+    { id: 'a2', kind: 'activity', title: '第二课堂成绩单汇总', detail: '团支书储梓怡发的汇总通知：第二课堂分少于 3 分会被预警，交之前先核对自己的分数。',
+      due: null, place: null, status: 'open', badges: [{ text: '注意预警线', tone: 'warn' }], origin: 'listener' },
+  ],
+  groups: [
+    { id: '820000001', name: '25电气2模电群', memberCount: 96, watched: true, lastMessageAt: '2026-11-28T00:21:00+08:00' },
+    { id: '820000002', name: '26电气与电子工程学院志愿活动群', memberCount: 289, watched: true, lastMessageAt: '2026-11-27T18:10:00+08:00' },
+    { id: '820000003', name: '魏老师作业群', memberCount: 58, watched: true, lastMessageAt: '2026-11-27T21:40:00+08:00' },
+    { id: '820000004', name: '电气2501班', memberCount: 42, watched: true, lastMessageAt: '2026-11-27T22:05:00+08:00', example: true },
+    { id: '820000005', name: '模电实验室通知', memberCount: 130, watched: true, lastMessageAt: '2026-11-26T20:05:00+08:00', example: true },
+    { id: '820000006', name: '院学生会宣传部', memberCount: 37, watched: true, lastMessageAt: '2026-11-25T12:30:00+08:00', example: true },
+    { id: '820000007', name: '摄影协会', memberCount: 210, watched: false, lastMessageAt: '2026-11-27T23:59:00+08:00', example: true },
+    { id: '820000008', name: '王者开黑', memberCount: 15, watched: false, lastMessageAt: '2026-11-28T00:40:00+08:00', example: true },
+    { id: '820000009', name: '校园二手交易', memberCount: 1840, watched: false, lastMessageAt: '2026-11-28T00:38:00+08:00', example: true },
+    { id: '820000010', name: '高中同学群', memberCount: 51, watched: false, lastMessageAt: '2026-11-20T21:00:00+08:00', example: true },
+  ],
+  listener: { state: 'online', qq: '2123862754', groups: 41, host: 'InstaBox · ev', lastMessageAt: '2026-11-28T00:40:00+08:00' },
+  sync: { syncing: false, lastSyncAt: '2026-11-28T00:42:00+08:00', added: 0, error: null },
+  log: [
+    { at: '2026-11-27T18:44:00+08:00', text: '你已报名 12 月 2 日宪法专题讲座；监听关键词扩到活动 / 讲座 / 竞赛 / 学分' },
+    { at: '2026-11-27T18:23:00+08:00', text: '迁移 Altare 暂缓（要再扫一次码，你在外面不方便）；ev 已设定时任务到点续上', internal: true },
+    { at: '2026-11-27T18:02:00+08:00', text: '新增监听群「26电气与电子工程学院志愿活动群」（289 人，全员禁言通知群），监听群共 41 个' },
+    { at: '2026-11-27T17:56:00+08:00', text: '监听范围扩到 40 个大学相关群，回放 211 条消息，抽出 28 条待办' },
+    { at: '2026-11-27T17:44:00+08:00', text: 'QQ 扫码登录成功，群消息开始实时流入' },
+  ],
+};
+const copy = value => JSON.parse(JSON.stringify(value));
+async function demoCall(op, p) {
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const now = new Date().toISOString();
+  const find = id => { const t = DEMO.todos.find(x => x.id === id && !x.deletedAt); if (!t) throw new Error('找不到这条待办'); return t; };
+  const saved = t => { t.updatedAt = now; return { todo: copy(t) }; };
+  switch (op) {
+    case 'listtodos': return { todos: copy(DEMO.todos.filter(t => !t.deletedAt)) };
+    case 'getsyncstatus': return copy(DEMO.sync);
+    case 'requestsync':
+      DEMO.sync = { ...DEMO.sync, syncing: true };
+      setTimeout(() => { DEMO.sync = { syncing: false, lastSyncAt: new Date().toISOString(), added: 0, error: null }; }, 1200);
+      return { started: true };
+    case 'addtodo': {
+      const t = { id: `u${Date.now()}`, kind: 'todo', title: p.title, detail: p.detail ?? '', due: p.due ?? null, dueText: null, place: null, status: 'open',
+        tags: p.tags ?? [], badges: [], calendar: false, calendarAt: null, source: null, origin: 'manual', recalledAt: null, userEdited: false, createdAt: now, updatedAt: now };
+      DEMO.todos.unshift(t);
+      return { todo: copy(t) };
+    }
+    case 'updatetodo': { const t = find(p.id); for (const key of ['title', 'detail', 'due', 'tags']) if (key in p) t[key] = p[key]; t.userEdited = true; return saved(t); }
+    case 'settodostatus': { const t = find(p.id); t.status = p.status; return saved(t); }
+    case 'deletetodo': { find(p.id).deletedAt = now; return { ok: true }; }
+    case 'restoretodo': { const t = DEMO.todos.find(x => x.id === p.id); if (!t) throw new Error('找不到这条待办'); delete t.deletedAt; return saved(t); }
+    case 'addtodotocalendar': { const t = find(p.id); t.calendar = true; t.calendarAt = p.at; return saved(t); }
+    case 'removetodofromcalendar': { const t = find(p.id); t.calendar = false; t.calendarAt = null; return saved(t); }
+    case 'listgroups': return { groups: copy(DEMO.groups) };
+    case 'savegroups': for (const g of DEMO.groups) g.watched = p.watch.includes(g.id); return { watching: p.watch.length };
+    case 'getlistenerstatus': return copy(DEMO.listener);
+    case 'listsynclog': return { entries: copy(DEMO.log.slice(0, p.limit ?? 20)) };
+    default: throw new Error(`演示后端没有 ${op}`);
+  }
+}
+
+// ============ Helpers ============
+const TZ = 'Asia/Shanghai';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const parts = d => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date(d)).map(x => [x.type, x.value]));
+  return { ...p, month: String(+p.month), day: String(+p.day) };
+};
+const WEEK = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日' };
+// Calendar days between today and a date, both counted in Beijing time.
+const dayIndex = d => { const p = parts(d); return Date.UTC(+p.year, +p.month - 1, +p.day) / 86400000; };
+// A datetime-local value (Beijing wall time) ↔ ISO with +08:00.
+const fromLocalInput = value => (value ? `${value}:00+08:00` : null);
+const toLocalInput = iso => { if (!iso) return ''; const p = parts(iso); return `${p.year}-${p.month.padStart(2, '0')}-${p.day.padStart(2, '0')}T${p.hour}:${p.minute}`; };
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+// ============ State ============
+let todos = [];                 // every record from listtodos, both kinds
+let loadState = 'loading';      // loading | ready | error
+let loadError = '';
+let listener = null;            // getlistenerstatus
+let sync = null;                // getsyncstatus
+let groups = null;              // listgroups, loaded when the panel is first opened
+let groupDraft = new Set();
+let groupView = 'all', groupQuery = '';
+let filter = store.get('qqtodo-filter') || 'open';
+let confirming = null, editing = null, scheduling = null, undo = null, toastTimer = null;
+const busy = new Set();
+
+const statusOf = t => (t.status === 'done' ? 'done' : t.status === 'expired' || (t.due && new Date(t.due) < new Date()) ? 'expired' : 'open');
+const todoItems = () => todos.filter(t => t.kind === 'todo');
+const FILTERS = [
+  ['open', '待处理', t => statusOf(t) === 'open'],
+  ['calendar', '已加日历', t => t.calendar],
+  ['done', '已完成', t => statusOf(t) === 'done'],
+  ['expired', '已过期', t => statusOf(t) === 'expired'],
+  ['all', '全部', () => true],
+];
+const HORIZONS = [['today', '今天'], ['tomorrow', '明天'], ['week', '7 天内'], ['later', '更晚'], ['none', '没写截止时间'], ['expired', '已过期'], ['done', '已完成']];
+function horizonOf(t) {
+  const status = statusOf(t);
+  if (status !== 'open') return status;
+  if (!t.due) return 'none';
+  const days = dayIndex(t.due) - dayIndex(Date.now());
+  return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : days <= 7 ? 'week' : 'later';
+}
+
+// ============ Rendering ============
+function calBlock(date, none = '未定') {
+  if (!date) return `<div class="cal none" aria-label="没写日期"><span class="m">日期</span><span class="d num">–</span><span class="w">${none}</span></div>`;
+  const p = parts(date);
+  return `<div class="cal" aria-label="${p.month}月${p.day}日 ${WEEK[p.weekday]}"><span class="m">${p.month}月</span><span class="d num">${p.day}</span><span class="w">${WEEK[p.weekday]}</span></div>`;
+}
+
+function dueBlock(t) {
+  if (!t.due) return t.dueText ? `<div class="due"><span class="at">${esc(t.dueText)}</span></div>` : '<div class="due" aria-hidden="true"></div>';
+  const p = parts(t.due);
+  const days = dayIndex(t.due) - dayIndex(Date.now());
+  const time = `${p.hour}:${p.minute}`;
+  if (statusOf(t) === 'done') return `<div class="due"><span class="at">${time} 截止</span></div>`;
+  if (statusOf(t) === 'expired') return `<div class="due past"><span class="left">已过 ${Math.max(1, -days)} 天</span><span class="at">${p.month}/${p.day} ${time}</span></div>`;
+  // Within a day the hours left say more than "今天" / "明天".
+  const minutes = Math.round((new Date(t.due) - Date.now()) / 60000);
+  const left = minutes < 60 ? `<span class="num">${Math.max(1, minutes)}</span><small>分钟</small>`
+    : minutes < 24 * 60 ? `<span class="num">${Math.floor(minutes / 60)}</span><small>小时</small>`
+    : days === 1 ? '明天' : `<span class="num">${days}</span><small>天</small>`;
+  return `<div class="due${days <= 2 ? ' soon' : ''}"><span class="left">${left}</span><span class="at">${days === 0 ? '今天' : days === 1 ? '明天' : ''} ${time} 截止</span></div>`;
+}
+
+const CAL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+function calButton(t) {
+  if (statusOf(t) === 'done') return '';
+  const wait = busy.has(t.id) ? ' aria-busy="true"' : '';
+  return t.calendar
+    ? `<button class="cal-btn added" type="button" data-act="uncalendar"${wait} aria-label="已在日历，点一下移出">${CAL_ICON}已在日历</button>`
+    : `<button class="cal-btn" type="button" data-act="calendar"${wait}>${CAL_ICON}${busy.has(t.id) ? '加入中…' : '加入日历'}</button>`;
+}
+
+function sentLabel(d) { const p = parts(d); return `${p.month}月${p.day}日 ${p.hour}:${p.minute} 发`; }
+
+function todoItem(t) {
+  const st = statusOf(t);
+  if (editing === t.id) {
+    return `<li class="item editing"><span></span>${calBlock(t.due)}<form class="edit" data-edit="${t.id}">
+      <div class="row"><input class="field" type="text" id="edit-title-${t.id}" value="${esc(t.title)}" aria-label="待办内容" required>
+      <input class="field" type="datetime-local" id="edit-due-${t.id}" value="${toLocalInput(t.due)}" aria-label="截止时间"></div>
+      <div class="row"><button class="btn primary" type="submit">保存</button><button class="btn" type="button" data-act="cancel-edit">取消</button></div></form></li>`;
+  }
+  const source = t.source;
+  return `<li class="item todo is-${st}" data-id="${t.id}">
+    <button class="check" type="button" data-act="toggle" aria-pressed="${st === 'done'}" aria-label="${st === 'done' ? '标为未完成' : '标为完成'}：${esc(t.title)}"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
+    ${calBlock(t.due)}
+    <div class="body">
+      <div class="title">${esc(t.title)}</div>
+      ${t.detail ? `<p class="quote">${esc(t.detail)}</p>` : ''}
+      <div class="meta">
+        ${source?.groupName ? `<span class="chip src">${esc(source.groupName)}</span>` : '<span class="chip">自己加的</span>'}
+        ${source?.sentAt ? `<span>${sentLabel(source.sentAt)}</span>` : ''}
+        ${t.tags.map(tag => `<span class="chip">${esc(tag)}</span>`).join('')}
+        ${t.recalledAt ? '<span class="chip warn">原消息已撤回</span>' : ''}
+        ${t.example ? '<span class="chip example">示例</span>' : ''}
+      </div>
+      <div class="actions">${calButton(t)}<span class="spacer"></span><button class="link" type="button" data-act="edit">编辑</button><button class="link danger" type="button" data-act="delete">删除</button></div>
+    </div>
+    ${dueBlock(t)}
+    ${scheduling === t.id ? `<form class="schedule" data-schedule="${t.id}"><span>这条没写截止时间，选个时间再加进日历：</span>
+      <input class="field" type="datetime-local" id="sched-${t.id}" aria-label="日历时间" required>
+      <button class="btn primary" type="submit">加入日历</button><button class="btn" type="button" data-act="cancel-schedule">取消</button></form>` : ''}
+    ${confirming === t.id ? `<div class="confirm"><span>删除「${esc(t.title)}」？删掉后不会再从群消息里重新抽出来。</span>
+      <button class="btn primary" type="button" data-act="confirm-delete">删除</button><button class="btn" type="button" data-act="cancel-delete">取消</button></div>` : ''}
+  </li>`;
+}
+
+function renderTiles() {
+  $('tiles').innerHTML = FILTERS.map(([key, label, test]) => `<button class="tile ${key}" type="button" data-filter="${key}" aria-pressed="${filter === key}">
+    <span class="n num">${loadState === 'ready' ? todoItems().filter(test).length : '–'}</span><span class="l">${label}</span></button>`).join('');
+}
+
+function renderTodos() {
+  const [, label, test] = FILTERS.find(f => f[0] === filter) ?? FILTERS[0];
+  $('todo-title').textContent = label;
+  if (loadState === 'loading') { $('todo-sub').textContent = ''; $('todo-list').innerHTML = '<div class="empty">正在读取待办…</div>'; return; }
+  if (loadState === 'error') {
+    $('todo-sub').textContent = '';
+    $('todo-list').innerHTML = `<div class="error"><span>读不到待办：${esc(loadError)}</span><button class="btn" type="button" data-retry>重试</button></div>`;
+    return;
+  }
+  const list = todoItems().filter(test);
+  $('todo-sub').textContent = filter === 'open' && list.length ? '按截止时间分组，最上面最急' : '';
+  const expired = todoItems().filter(t => statusOf(t) === 'expired').length;
+  const banner = filter === 'open' && expired
+    ? `<button class="banner" type="button" data-goto="expired"><span>有 ${expired} 条已经过了截止时间还没打勾</span><span>去看看 ›</span></button>` : '';
+  if (!list.length) {
+    const msg = { open: '没有要做的事了。新消息里抽到待办会出现在这里。', calendar: '还没有加到日历的待办。', done: '还没有完成的待办。', expired: '没有过期的待办。', all: '还没有待办。' }[filter];
+    $('todo-list').innerHTML = banner + `<div class="empty">${msg}</div>`;
+    return;
+  }
+  const byDue = (a, b) => new Date(a.due) - new Date(b.due);
+  const grouped = HORIZONS.map(([key, name]) => [key, name, list.filter(t => horizonOf(t) === key)])
+    .filter(([, , items]) => items.length)
+    .map(([key, name, items]) => [key, name, items.sort((a, b) => (!a.due || !b.due ? 0 : key === 'done' || key === 'expired' ? byDue(b, a) : byDue(a, b)))]);
+  // A single group needs no heading (the filter already says what it is).
+  $('todo-list').innerHTML = banner + grouped.map(([key, name, items]) => `${grouped.length > 1 || key === 'today' ? `<div class="group-label${key === 'today' ? ' urgent' : ''}"><b>${name}</b><span>${items.length} 条</span></div>` : ''}
+    <ul class="list">${items.map(todoItem).join('')}</ul>`).join('');
+}
+
+function renderActivities() {
+  const acts = todos.filter(t => t.kind === 'activity' && statusOf(t) !== 'done')
+    .sort((a, b) => (a.due ? new Date(a.due) : Infinity) - (b.due ? new Date(b.due) : Infinity));
+  $('activities').hidden = !acts.length;
+  $('activity-list').innerHTML = acts.map(a => {
+    const p = a.due && parts(a.due);
+    const when = p ? `${p.month}月${p.day}日 ${WEEK[p.weekday]} ${p.hour}:${p.minute}${a.place ? ` · ${esc(a.place)}` : ''}` : '';
+    return `<li class="item activity">${calBlock(a.due, '待定')}<div class="body">
+      <div class="title">${esc(a.title)}</div>
+      ${when ? `<div class="meta"><span>${when}</span></div>` : ''}
+      ${a.detail ? `<p class="quote">${esc(a.detail)}</p>` : ''}
+      <div class="meta">${a.badges.map(b => `<span class="chip ${({ ok: 'ok', warn: 'warn' })[b.tone] ?? 'credit'}">${esc(b.text)}</span>`).join('')}</div></div></li>`;
+  }).join('');
+}
+
+const STATES = { online: ['在听', ''], waiting_login: ['等登录', ' wait'], starting: ['启动中', ' wait'], offline: ['已掉线', ' off'], stopped: ['已停止', ' off'], failed: ['出错了', ' off'] };
+function renderLive() {
+  const [label, dot] = STATES[listener?.state] ?? ['状态未知', ' wait'];
+  const bits = [`<span class="dot${dot}"></span><span>${label}</span>`];
+  if (listener?.qq) bits.push(`<span>QQ <b class="num">${esc(listener.qq)}</b></span>`);
+  if (Number.isInteger(listener?.groups)) bits.push(`<span><b class="num">${listener.groups}</b> 个群</span>`);
+  if (sync?.syncing) bits.push('<span>正在同步…</span>');
+  else if (sync?.lastSyncAt) {
+    const sp = parts(sync.lastSyncAt);
+    const ago = Math.floor((Date.now() - new Date(sync.lastSyncAt)) / 60000);
+    const text = ago < 1 ? '刚刚同步' : ago < 60 ? `${ago} 分钟前同步` : ago < 24 * 60 ? `${Math.floor(ago / 60)} 小时前同步` : `${sp.month}/${sp.day} ${sp.hour}:${sp.minute} 同步`;
+    bits.push(`<span title="${sp.month}月${sp.day}日 ${sp.hour}:${sp.minute}">${text}</span>`);
+  }
+  if (sync?.error) bits.push(`<span class="sync-error">上次同步出错：${esc(sync.error)}</span>`);
+  $('live').innerHTML = bits.join('<span>·</span>');
+  $('machine').textContent = listener?.host ? `运行在 ${listener.host}` : '';
+}
+
+function renderToday() {
+  const p = parts(Date.now());
+  const open = todoItems().filter(t => statusOf(t) === 'open' && t.due);
+  const todayCount = open.filter(t => horizonOf(t) === 'today').length;
+  const weekCount = open.filter(t => ['today', 'tomorrow', 'week'].includes(horizonOf(t))).length;
+  $('today').innerHTML = `<b>${p.month}月${p.day}日</b><span>${WEEK[p.weekday]}</span><span class="tag">今天</span>
+    ${loadState === 'ready' ? `<span class="sum">今天到期 <b class="num">${todayCount}</b> · 7 天内 <b class="num">${weekCount}</b></span>` : ''}`;
+}
+
+function renderModeNote() {
+  const demo = !SPACE_API;
+  $('mode-note').hidden = !demo;
+  $('mode-note').textContent = demo ? '演示模式：还没连上空间后端，显示的是内置示例数据（标「示例」的是编的）。' : '';
+}
+
+function renderGroups() {
+  if (!groups) { $('groups-sub').textContent = Number.isInteger(listener?.groups) ? `在读 ${listener.groups} 个` : ''; $('group-list').innerHTML = '<li class="g-empty">正在读取群列表…</li>'; return; }
+  const saved = new Set(groups.filter(g => g.watched).map(g => g.id));
+  $('groups-sub').textContent = `在读 ${saved.size} 个 · 不读 ${groups.length - saved.size} 个`;
+  const query = groupQuery.trim().toLowerCase();
+  const rows = groups
+    .filter(g => groupView === 'all' || (groupView === 'on') === groupDraft.has(g.id))
+    .filter(g => !query || g.name.toLowerCase().includes(query) || g.id.includes(query))
+    .sort((a, b) => (groupDraft.has(b.id) - groupDraft.has(a.id)) || a.name.localeCompare(b.name, 'zh'));
+  $('group-list').innerHTML = rows.length ? rows.map(g => {
+    const last = g.lastMessageAt ? (() => { const p = parts(g.lastMessageAt); return `最近 ${p.month}/${p.day} ${p.hour}:${p.minute}`; })() : '';
+    return `<li class="g-row"><div><div class="g-name">${esc(g.name || g.id)}</div>
+      <div class="g-meta"><span class="num">${esc(g.id)}</span>${g.memberCount ? `<span>· ${g.memberCount} 人</span>` : ''}${last ? `<span>· ${last}</span>` : ''}${g.example ? '<span class="chip example">示例</span>' : ''}</div></div>
+      <button class="switch" type="button" role="switch" data-group="${esc(g.id)}" aria-checked="${groupDraft.has(g.id)}" aria-label="读取 ${esc(g.name || g.id)}"></button></li>`;
+  }).join('') : '<li class="g-empty">没有符合的群</li>';
+  const changed = groups.filter(g => saved.has(g.id) !== groupDraft.has(g.id)).length;
+  $('groups-changed').textContent = changed ? `改了 ${changed} 个群，还没保存` : '';
+  $('groups-save').disabled = !changed;
+  $('groups-reset').hidden = !changed;
+  for (const button of $('group-view').querySelectorAll('[data-view]')) button.setAttribute('aria-pressed', String(button.dataset.view === groupView));
+}
+
+function render() { renderTiles(); renderTodos(); renderActivities(); renderToday(); }
+
+function toast(text, undoFn) {
+  undo = undoFn;
+  $('toast-text').textContent = text;
+  $('toast-undo').hidden = !undoFn;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; undo = null; }, 5000);
+}
+const failed = (what, error) => toast(`${what}失败：${error?.message || '请稍后再试'}`);
+
+// ============ Loading ============
+async function loadTodos() {
+  try { todos = (await call('listtodos')).todos.map(fromSpace); loadState = 'ready'; }
+  catch (error) { if (loadState !== 'ready') { loadState = 'error'; loadError = error.message; } else failed('刷新', error); }
+  render();
+}
+async function loadStatus() {
+  const [l, s] = await Promise.allSettled([call('getlistenerstatus'), call('getsyncstatus')]);
+  if (l.status === 'fulfilled') listener = l.value;
+  if (s.status === 'fulfilled') sync = s.value;
+  renderLive();
+  if (!groups) renderGroups();
+}
+async function loadLog() {
+  try {
+    const { entries } = await call('listsynclog', { limit: 20 });
+    $('log').hidden = !entries.length;
+    $('log-sub').textContent = entries.length ? `最近 ${entries.length} 条 · 最新 ${(() => { const p = parts(entries[0].at); return `${p.hour}:${p.minute}`; })()}` : '';
+    $('log-list').innerHTML = entries.map(e => { const p = parts(e.at); return `<li><time class="num">${p.hour}:${p.minute}</time><span>${esc(e.text)}${e.internal ? ' <span class="chip">运维</span>' : ''}</span></li>`; }).join('');
+  } catch { $('log').hidden = true; }   // optional operation
+}
+async function loadGroups() {
+  try { groups = (await call('listgroups')).groups; groupDraft = new Set(groups.filter(g => g.watched).map(g => g.id)); }
+  catch (error) { $('group-list').innerHTML = `<li class="g-empty">读不到群列表：${esc(error.message)}</li>`; return; }
+  renderGroups();
+}
+
+// ============ Actions ============
+// Each change shows at once, is sent to the backend, and is rolled back if the backend refuses it.
+const replace = (t, record) => Object.assign(t, fromSpace(record));
+
+async function setStatus(t, status) {
+  const before = t.status;
+  t.status = status; render();
+  try { replace(t, (await call('settodostatus', { id: t.id, status })).todo); render(); return true; }
+  catch (error) { t.status = before; render(); failed('保存', error); return false; }
+}
+
+async function addToCalendar(t, at) {
+  busy.add(t.id); scheduling = null; render();
+  try {
+    replace(t, (await call('addtodotocalendar', { id: t.id, at })).todo);
+    toast(`已加入日历：${t.title}`, () => removeFromCalendar(t, true));
+  } catch (error) { failed('加入日历', error); }
+  finally { busy.delete(t.id); render(); }
+}
+
+async function removeFromCalendar(t, quiet = false) {
+  const at = t.calendarAt || t.due;
+  busy.add(t.id); render();
+  try {
+    replace(t, (await call('removetodofromcalendar', { id: t.id })).todo);
+    if (!quiet) toast(`已移出日历：${t.title}`, () => addToCalendar(t, at));
+  } catch (error) { failed('移出日历', error); }
+  finally { busy.delete(t.id); render(); }
+}
+
+async function removeTodo(t) {
+  const index = todos.indexOf(t);
+  todos.splice(index, 1); confirming = null; render();
+  try {
+    await call('deletetodo', { id: t.id });
+    toast(`已删除：${t.title}`, async () => {
+      try { replace(t, (await call('restoretodo', { id: t.id })).todo); todos.splice(index, 0, t); render(); }
+      catch (error) { failed('恢复', error); }
+    });
+  } catch (error) { todos.splice(index, 0, t); render(); failed('删除', error); }
+}
+
+async function requestSync() {
+  const button = $('refresh');
+  button.setAttribute('aria-busy', 'true'); button.textContent = '同步中…';
+  try {
+    await call('requestsync');
+    // Poll until the backend says the sync is over (at most 90 s), then reload.
+    const until = Date.now() + 90000;
+    do {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      sync = await call('getsyncstatus');
+      renderLive();
+    } while (sync.syncing && Date.now() < until);
+    await loadTodos();
+    if (sync.error) toast(`同步出错：${sync.error}`);
+    else toast(sync.syncing ? '还在同步，稍后再看' : sync.added ? `已同步，新增 ${sync.added} 条待办` : '已同步，没有新的待办');
+  } catch (error) { failed('同步', error); }
+  finally { button.removeAttribute('aria-busy'); button.textContent = '刷新'; loadStatus(); }
+}
+
+// ============ Events ============
+$('tiles').addEventListener('click', e => {
+  const tile = e.target.closest('[data-filter]');
+  if (!tile) return;
+  filter = tile.dataset.filter; confirming = editing = scheduling = null;
+  store.set('qqtodo-filter', filter);
+  render();
+});
+
+$('todo-list').addEventListener('click', e => {
+  if (e.target.closest('[data-retry]')) { loadState = 'loading'; render(); loadTodos(); return; }
+  const jump = e.target.closest('[data-goto]');
+  if (jump) { filter = jump.dataset.goto; store.set('qqtodo-filter', filter); render(); return; }
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = btn.closest('[data-id]')?.dataset.id;
+  const t = todos.find(x => x.id === id);
+  const act = btn.dataset.act;
+  if (act === 'toggle' && t) {
+    const before = t.status;
+    const next = statusOf(t) === 'done' ? 'open' : 'done';
+    setStatus(t, next).then(ok => { if (ok) toast(next === 'done' ? `已完成：${t.title}` : `已放回待处理：${t.title}`, () => setStatus(t, before)); });
+    return;
+  }
+  if (act === 'calendar' && t) {
+    // No due date: ask for a time first.
+    if (t.due) { addToCalendar(t, t.due); return; }
+    scheduling = id; confirming = editing = null;
+  } else if (act === 'uncalendar' && t) { removeFromCalendar(t); return; }
+  else if (act === 'cancel-schedule') scheduling = null;
+  else if (act === 'delete') { confirming = id; editing = scheduling = null; }
+  else if (act === 'cancel-delete') confirming = null;
+  else if (act === 'confirm-delete' && t) { removeTodo(t); return; }
+  else if (act === 'edit') { editing = id; confirming = scheduling = null; }
+  else if (act === 'cancel-edit') editing = null;
+  render();
+  if (act === 'edit') $(`edit-title-${id}`)?.focus();
+  if (act === 'calendar') $(`sched-${id}`)?.focus();
+});
+
+$('todo-list').addEventListener('submit', async e => {
+  e.preventDefault();
+  const sched = e.target.closest('[data-schedule]');
+  if (sched) {
+    const t = todos.find(x => x.id === sched.dataset.schedule);
+    const at = fromLocalInput($(`sched-${t.id}`).value);
+    if (t && at) addToCalendar(t, at);
+    return;
+  }
+  const form = e.target.closest('[data-edit]');
+  if (!form) return;
+  const t = todos.find(x => x.id === form.dataset.edit);
+  const title = $(`edit-title-${t.id}`).value.trim();
+  if (!title) return;
+  const change = { title, due: fromLocalInput($(`edit-due-${t.id}`).value) };
+  const before = { title: t.title, due: t.due };
+  Object.assign(t, change); editing = null; render();
+  try { replace(t, (await call('updatetodo', { id: t.id, ...change })).todo); render(); toast('已保存'); }
+  catch (error) { Object.assign(t, before); render(); failed('保存', error); }
+});
+
+function showAdd(open) {
+  $('add-form').hidden = !open;
+  $('add-toggle').hidden = open;
+  $('add-toggle').setAttribute('aria-expanded', String(open));
+  if (open) $('add-title').focus(); else $('add-toggle').focus();
+}
+$('add-toggle').addEventListener('click', () => showAdd(true));
+$('add-cancel').addEventListener('click', () => showAdd(false));
+$('add-form').addEventListener('keydown', e => { if (e.key === 'Escape') showAdd(false); });
+$('add-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const title = $('add-title').value.trim();
+  if (!title) return;
+  const submit = e.target.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    const { todo } = await call('addtodo', { title, due: fromLocalInput($('add-due').value) });
+    todos.unshift(fromSpace(todo));
+    $('add-title').value = ''; $('add-due').value = '';
+    if (filter !== 'all') filter = 'open';
+    showAdd(false); render();
+    toast(`已添加：${title}`);
+  } catch (error) { failed('添加', error); }
+  finally { submit.disabled = false; }
+});
+
+$('groups').addEventListener('toggle', () => {
+  $('groups-open').textContent = $('groups').open ? '收起' : '管理';
+  if ($('groups').open && !groups) loadGroups();
+});
+$('group-search').addEventListener('input', e => { groupQuery = e.target.value; if (groups) renderGroups(); });
+$('group-view').addEventListener('click', e => {
+  const button = e.target.closest('[data-view]');
+  if (button && groups) { groupView = button.dataset.view; renderGroups(); }
+});
+$('group-list').addEventListener('click', e => {
+  const button = e.target.closest('[data-group]');
+  if (!button) return;
+  const id = button.dataset.group;
+  if (groupDraft.has(id)) groupDraft.delete(id); else groupDraft.add(id);
+  renderGroups();
+});
+$('groups-reset').addEventListener('click', () => { groupDraft = new Set(groups.filter(g => g.watched).map(g => g.id)); renderGroups(); });
+$('groups-save').addEventListener('click', async () => {
+  const save = $('groups-save');
+  save.disabled = true; save.textContent = '保存中…';
+  try {
+    await call('savegroups', { watch: [...groupDraft] });
+    for (const g of groups) g.watched = groupDraft.has(g.id);
+    if (listener) listener.groups = groupDraft.size;
+    renderLive();
+    toast(`已保存：之后读取 ${groupDraft.size} 个群`);
+  } catch (error) { failed('保存', error); }
+  finally { save.textContent = '保存'; renderGroups(); }
+});
+
+$('toast-undo').addEventListener('click', () => { const fn = undo; $('toast').hidden = true; undo = null; fn?.(); });
+$('refresh').addEventListener('click', requestSync);
+
+// ============ Start ============
+renderModeNote();
+render();
+renderGroups();
+loadTodos();
+loadStatus();
+loadLog();
+// Every minute: "N 分钟前同步", the hours left and, across midnight, the date and the groups. Status every 5 minutes.
+setInterval(() => { renderLive(); render(); }, 60000);
+setInterval(loadStatus, 300000);
+</script>
+</body>
+</html>

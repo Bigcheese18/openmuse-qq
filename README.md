@@ -21,6 +21,10 @@
 
 B 路推荐的用法是：Muse 每次同步用 `node src/main.mjs new` 读上次之后的**全部新消息**，自己逐条判断哪些是通知、作业、活动，再总结进空间，不靠关键词（见 [docs/SPACE.md](docs/SPACE.md#b-路muse-每次同步怎么读)）。B 路对在收的群还多做四件事：展开合并转发（里面的通知各自变成待办）、定时拉群公告（也按关键词变成待办）、下载照片给 Muse 看图、撤回时给对应的待办标上 `recalled_at`。另外写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、图片（`data/images/`）、群列表（`data/groups.json`）和运行状态（`data/status.json`）。格式和 Muse 要配合的地方见 [docs/SPACE.md](docs/SPACE.md)。
 
+## 页面
+
+待办在 Muse 空间里看。页面是 [`space/index.html`](space/index.html)：单个文件、不用构建，浏览器直接打开就能看演示。它要后端提供哪些接口、待办有哪些字段、同步和导入怎么去重（只新增、不覆盖）、每个按钮调哪个接口，都写在 [docs/SPACE-UI.md](docs/SPACE-UI.md)。按那份文档实现接口，别的个人 AI 也能接上这个页面。
+
 ## 部署
 
 **第一步永远是：确认这台机器能登录 QQ。** 登录不通，后面都白做。Muse 本机就是实测不通的例子。各台机器的情况、登录验证和保活见 [docs/DEPLOY.md](docs/DEPLOY.md)。
