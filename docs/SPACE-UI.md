@@ -46,6 +46,16 @@
 
 `importlistenertodos`、`seedtodos`、`summarizeexistingtodos`、`repairSyncDuplicates` 是 Muse 空间里的其他接口，页面不调用；其中 `importlistenertodos` 用在同步流程里（第 4 节）。
 
+### 同步 agent 用的接口（页面不调用）
+
+空间后端连不上部署机器时，4 个可选接口要靠同步 agent 中转（见第 7 节）。agent 用下面这个接口把部署机器的状态写进后端缓存：
+
+| 接口 | 参数 | 返回 | 说明 |
+| --- | --- | --- | --- |
+| `updatelistenerstate` | `{ "status": ListenerStatus, "groups": Group[] }` | 任意 | 同步 agent 把部署机器上 `data/status.json` 和 `data/groups.json` 的内容写进后端缓存，供 `getlistenerstatus` 和 `listgroups` 读取。`status` 里 `host` 是部署机器的名字（如 `ev`）。`groups` 的每一项就是 `data/groups.json` 里的格式（第 3 节）。 |
+
+`savegroups` 的待应用名单也存在后端里：收到新名单后，`savegroups` 先保存为待应用（例如一个 `pending_watch` 字段），并触发一次 agent 同步任务；agent 在部署机器上执行 `node src/main.mjs watch …` 应用，应用完调 `updatelistenerstate` 更新缓存并清掉待应用。`savegroups` 返回时可以带 `{ "pending": true }`，页面下次读 `listgroups` 时看到的就是新名单。
+
 ### 可选接口（4 个）
 
 | 接口 | 参数 | 返回 | 后端怎么实现 | 没有这个接口时 |
@@ -203,7 +213,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 ## 7. 部署到 Muse 空间
 
-Muse 空间（web_fullstack）自带后端和数据库，页面直接调用空间的服务端函数，不走 HTTP。部署步骤：
+**强烈建议 Muse 直接部署这个页面。** Muse 空间（web_fullstack）自带后端和数据库，页面直接调用空间的服务端函数，不走 HTTP。缺的接口不用改页面，按下面第 4 步的 agent 中转方式在后端补上即可——接口定义都在第 2 节，需要的 agent 动作（`updatelistenerstate`）也在第 2 节，照着实现就能跑。部署步骤：
 
 1. 把 `space/index.html` 放进空间的前端。做法是告诉你的 Muse：把仓库里的这个文件换到空间里，让页面里的 `call()` 调用空间的服务端函数，而不是发 HTTP 请求。
 2. 空间后端实现第 2 节的 7 个基本接口（`listtodos`、`getsyncstatus`、`requestsync`、`addtodo`、`updatetodo`、`settodostatus`、`deletetodo`）。Muse 空间通常已经有这些接口；没有时按第 2 节补上。`updatetodo` 必须接受 `in_calendar` 和成对出现的 `due_date` / `due_time`，只改传来的字段，返回整条记录。

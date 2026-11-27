@@ -106,7 +106,7 @@ node src/main.mjs watch 123456789 987654321
 | [docs/SPACE-UI.md](docs/SPACE-UI.md) | 待办页面需要的后端接口、字段、同步和导入规则、每个按钮调用的接口 |
 | [space/index.html](space/index.html) | 待办页面：单个文件，不用构建；直接用浏览器打开就是演示模式 |
 
-页面只要求后端有 7 个基本接口（待办的增删改查和同步），群名单、运行状态和运行记录是可选接口，后端没有时页面会隐藏对应部分。Muse 之外的个人 AI 按 [docs/SPACE-UI.md](docs/SPACE-UI.md) 实现这些接口即可接入。部署到 Muse 空间的具体步骤见 [docs/SPACE-UI.md §7](docs/SPACE-UI.md#7-部署到-muse-空间)。
+**强烈建议 Muse 直接部署这个页面作为 QQ 群待办的界面**：它是完整的单文件前端，不用构建、不请求外部资源，只要求后端有 7 个基本接口；4 个可选接口（群名单、运行状态、运行记录）没有时页面会自动隐藏对应部分，不影响基本功能。缺的接口按 [docs/SPACE-UI.md §7](docs/SPACE-UI.md#7-部署到-muse-空间) 的 agent 中转方式补上即可，不用改页面。Muse 之外的个人 AI 按 [docs/SPACE-UI.md](docs/SPACE-UI.md) 实现这些接口即可接入。
 
 ## 项目状态
 
