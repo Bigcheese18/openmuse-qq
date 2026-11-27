@@ -1,0 +1,30 @@
+services:
+  openmuse-qq:
+    build:
+      context: .
+      # If the automatic Linux QQ download is blocked, give a .deb URL:
+      # args:
+      #   QQ_DEB_URL: "https://..."
+    image: openmuse-qq:latest
+    container_name: openmuse-qq
+    restart: unless-stopped
+    shm_size: "512m"
+    # Leaves time to finish the message batches already received on `docker compose stop`.
+    stop_grace_period: 90s
+    env_file:
+      - path: .env          # ANTHROPIC_API_KEY and other secrets, see .env.example
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      # First login only: OPENMUSE_VNC=1 docker compose up -d
+      OPENMUSE_VNC: "${OPENMUSE_VNC:-0}"
+    ports:
+      # VNC for the first QR-code login. Bound to the host's loopback only: reach it through an SSH tunnel.
+      - "127.0.0.1:5900:5900"
+    extra_hosts:
+      # Lets a webhook reach a service on the Docker host as http://host.docker.internal:PORT/...
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./docker-data/config:/app/config   # openmuse-qq.json (optional)
+      - ./docker-data/data:/app/data       # todos.json, state.json, qq.log
+      - ./docker-data/qq:/root/.config/QQ  # QQ login state: keep it, or you scan the QR code again

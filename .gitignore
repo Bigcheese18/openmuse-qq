@@ -1,0 +1,12 @@
+node_modules/
+native/bin/
+.runtime/
+data/
+docker-data/
+config/openmuse-qq.json
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
+.DS_Store

@@ -1,0 +1,11 @@
+.git
+.runtime
+node_modules
+native/bin
+data
+docker-data
+config/openmuse-qq.json
+.env
+.env.*
+*.log
+*.tmp

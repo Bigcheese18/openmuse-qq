@@ -1,0 +1,25 @@
+{
+  "name": "openmuse-qq",
+  "version": "0.1.0",
+  "description": "Headless QQ NT group-message → todo extractor (Claude), slimmed down from OpenQQ",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "openmuse-qq": "src/main.mjs"
+  },
+  "scripts": {
+    "build:native": "node scripts/build-native.mjs",
+    "start": "node src/main.mjs start",
+    "doctor": "node src/main.mjs doctor",
+    "todos": "node src/main.mjs todos",
+    "pretest": "npm run build:native",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0"
+  }
+}
