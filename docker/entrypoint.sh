@@ -4,7 +4,7 @@ set -euo pipefail
 
 case "${1:-start}" in
   start) ;;
-  doctor|todos|done|reopen|try|help) exec node /app/src/main.mjs "$@" ;;
+  doctor|help) exec node /app/src/main.mjs "$@" ;;
   *) exec "$@" ;;
 esac
 

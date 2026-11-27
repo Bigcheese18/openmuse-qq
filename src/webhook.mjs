@@ -1,11 +1,11 @@
-// Optional push of new todos to another system (for example Muse). The local todos.json is written first,
-// so a webhook that is down only costs the push, never the todo.
+// Optional push to Muse (or anything that accepts a JSON POST). Messages are written to messages/*.jsonl first,
+// so a webhook that is down only costs the push, never a message.
 import { createHmac } from 'node:crypto';
 
 export function createWebhook({ url, token = '', secret = '', attempts = 3, retryDelayMs = 2000, timeoutMs = 10000 }) {
   if (!url) return null;
-  return async function send(todos) {
-    const body = JSON.stringify({ type: 'todos.created', source: 'openmuse-qq', sentAt: new Date().toISOString(), todos });
+  return async function send(payload) {
+    const body = JSON.stringify({ ...payload, source: 'openmuse-qq', sentAt: new Date().toISOString() });
     const headers = { 'Content-Type': 'application/json', 'User-Agent': 'openmuse-qq' };
     if (token) headers.Authorization = `Bearer ${token}`;
     // Same scheme as OneBot HTTP POST: HMAC-SHA256 of the raw body.

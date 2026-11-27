@@ -1,12 +1,10 @@
 # syntax=docker/dockerfile:1
-# openmuse-qq: Linux QQ NT + native hook + todo extractor, headless (Xvfb), no WebUI.
+# openmuse-qq: Linux QQ NT + native hook + group-message collector for Muse, headless (Xvfb), no WebUI.
 
 FROM node:22-bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make ninja-build \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
 COPY native/ native/
 COPY scripts/ scripts/
 RUN node scripts/build-native.mjs --no-tests
@@ -34,8 +32,8 @@ RUN if [ "$INSTALL_QQ" = "1" ]; then \
     fi && rm -f /tmp/install-qq.mjs
 
 WORKDIR /app
-COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/native/bin ./native/bin
+# No npm dependencies: only Node's standard library.
 COPY package.json LICENSE NOTICE.md ./
 COPY native/session.cjs native/receive.cjs ./native/
 COPY src/ ./src/
