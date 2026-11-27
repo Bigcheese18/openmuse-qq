@@ -1,3 +1,20 @@
+> 把 QQ 群消息交给 Muse：Muse 负责部署，Muse 的空间负责看。仓库里没有任何界面。
+
+这个仓库是给 Muse 的部署包：把仓库发给 Muse，Muse 就能把它装到沙盒、VPS 或者自己的机器上跑起来，QQ 群消息自动变成待办；待办只在 Muse 的空间里看，所以部署的东西完全不要 UI。
+
+## 两条路
+
+- **A 路（已验证，正在跑）**：完整 OpenQQ + `listener/`。OpenQQ 以 OneBot 正向 WebSocket 推出群消息，`listener/` 按关键词规则抽成待办写 `todos.json`，Muse 再导进空间。2026-11-27 起在一台 InstaBox 免费机上跑通，真号登录，41 个群。
+- **B 路（精简版，未在真号上验证过）**：本仓库的 `src/`。只做一件事：把群消息收下来写成 `data/messages/YYYY-MM-DD.jsonl`（另有 `groups.json`、`status.json`），不调任何大模型 API，不抽待办；抽待办、排截止时间、提醒、界面，都是 Muse 读消息后自己做的事。
+
+两条路的抽取默认都是**关键词规则**，免费；总结是 Muse 做的。不需要 Anthropic API Key。注意：精简版去掉了 OneBot，所以 `listener/` 接不上精简版，只能接完整 OpenQQ——这是已知缺口，见 [docs/SPACE.md](docs/SPACE.md)。
+
+## 部署到哪里
+
+Muse 本机、InstaBox、Altare、VPS 都可以，哪个能跑放哪个。Muse 本机实测 QQ 登录域名不通（见 [docs/DEPLOY.md](docs/DEPLOY.md)），仍保留为目标，部署前先验证登录。部署步骤见 [docs/DEPLOY.md](docs/DEPLOY.md)，空间接入见 [docs/SPACE.md](docs/SPACE.md)。
+
+---
+
 # openmuse-qq
 
 把 QQ 群消息交给 Muse。没有 WebUI、不调任何大模型 API，只做一件事：

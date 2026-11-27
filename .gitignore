@@ -4,6 +4,7 @@ native/bin/
 data/
 docker-data/
 config/openmuse-qq.json
+groups.json
 .env
 .env.*
 !.env.example
