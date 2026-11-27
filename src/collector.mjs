@@ -29,9 +29,11 @@ export function todosForRecord(record, config) {
   return todos;
 }
 
-export function createCollector({ config, outbox, todos = null, webhook = null, log, now = () => Date.now() }) {
+export function createCollector({ config: initialConfig, outbox, todos = null, webhook = null, log, now = () => Date.now() }) {
+  let config = initialConfig;
+  // The time zone and batching are fixed for the life of the process; the group list can change (reconfigure).
   const tz = config.timezone;
-  const watched = config.groups.length ? new Set(config.groups) : null;
+  let watched = config.groups.length ? new Set(config.groups) : null;
   const isWatched = groupId => !watched || watched.has(groupId);
   const groups = new Map((outbox.read('groups.json', { groups: [] }).groups ?? []).map(group => [group.id, group]));
   const status = { state: 'starting', qq: '', since: isoInZone(now(), tz), lastMessageAt: null, savedSinceStart: 0, todosSinceStart: 0,
@@ -173,9 +175,19 @@ export function createCollector({ config, outbox, todos = null, webhook = null, 
     else if (event.type === 'group_recall') handleRecall(event);
   }
 
+  // A new config while running (`openmuse-qq watch` → SIGHUP): new group list, names and filters.
+  function reconfigure(next) {
+    config = next;
+    watched = next.groups.length ? new Set(next.groups) : null;
+    for (const group of groups.values()) group.watched = isWatched(group.id);
+    status.watching = watched ? [...watched] : 'all';
+    writeNow();
+  }
+
   return {
     handle,
     setState,
+    reconfigure,
     get pending() { return batcher?.pending ?? 0; },
     async close(finalState = 'stopped') {
       await batcher?.flushAll();

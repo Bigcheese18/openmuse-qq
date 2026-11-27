@@ -55,6 +55,7 @@ A 路的步骤见 [docs/DEPLOY.md](docs/DEPLOY.md#3-a-路完整-openqq--listener
 | --- | --- | --- |
 | `scripts/run.sh` | 启动（虚拟屏幕、可选 VNC、QQ、收消息），等于 `node src/main.mjs start` 加上屏幕 | OpenQQ + `node listener.mjs` |
 | `node src/main.mjs new [--since 游标] [--text]` | 读上次之后的所有新消息（含转发、图片路径、群公告、撤回）和新游标，Muse 每次同步用 | listener 的 `messages.jsonl` |
+| `node src/main.mjs watch 群号…` | 设定读取哪些群（列出全部要读的群号；`--all` 读所有群；不带参数显示当前名单）。正在运行时立即生效，QQ 不用重启 | 改 `groups.json` 后重启 listener |
 | `node src/main.mjs groups` | 列出这个号加入的群：`群号 \| 群名 \| 人数 \| 在收/不收`（登录过一次才有） | `node getgroups.mjs` |
 | `node src/main.mjs replay [天数]` | 按关键词规则把已保存的消息重新过一遍，补进 `todos.json`（改了关键词后用） | `node replay.mjs` |
 | `node src/main.mjs doctor` | 检查 QQ、原生引导器和配置 | — |

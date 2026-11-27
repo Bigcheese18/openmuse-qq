@@ -2,13 +2,15 @@
 
 // Runs inside the QQ process. Derived from OpenQQ's native/session.cjs (AGPL-3.0-or-later):
 // the session hook is unchanged; the action/sending side and the buddy listener are removed.
-// The only thing that leaves QQ is a one-way stream of group messages already reduced to text.
+// The only thing that leaves QQ is a stream of group messages already reduced to text; the only thing the host may
+// send in is a new watch list and fetch settings (see validOptions below).
 
 const { createReceiver } = require('./receive.cjs');
 
 // Only the client-created session is observed; login tickets never leave QQ.
 // `options` (watched groups, image/forward/announcement settings) go to the receiver; see receive.cjs DEFAULTS.
-function createSessionHook(report, options = {}) {
+function createSessionHook(report, initialOptions = {}) {
+  let options = { ...initialOptions };
   const restorers = [];
   const observed = new WeakSet();
   const generations = new WeakMap();
@@ -166,7 +168,31 @@ function createSessionHook(report, options = {}) {
     }
     restorers.length = 0;
   }
-  return { hookWrapper, dispose };
+  // New settings from the host (the group list changed): applies to the live receiver and to any later session.
+  function setOptions(next) {
+    options = { ...options, ...next };
+    for (const { receive } of attached.values()) receive?.setOptions?.(next);
+  }
+  return { hookWrapper, dispose, setOptions };
+}
+
+// The host may only send { type: 'options', options } with these fields; anything else closes the channel.
+function validOptions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'watch') {
+      if (!Array.isArray(item) || item.length > 5000 || !item.every(id => /^[1-9]\d{4,11}$/.test(String(id)))) return null;
+      out.watch = item.map(String);
+    } else if (key === 'forwards' || key === 'images') {
+      if (typeof item !== 'boolean') return null;
+      out[key] = item;
+    } else if (key === 'imageMinBytes' || key === 'noticePollMinutes') {
+      if (!Number.isSafeInteger(item) || item < 0) return null;
+      out[key] = item;
+    } else return null;
+  }
+  return out;
 }
 
 // Entry point called by the bootstrap script the native launcher evaluates inside QQ (see src/qq.mjs bootstrapInput).
@@ -199,12 +225,25 @@ function startNative(config, wrapper) {
   };
   socket.on('close', () => connection.dispose());
   socket.on('error', () => connection.dispose());
-  // The channel is one-way: anything the host sends is a protocol error.
-  socket.on('data', () => connection.dispose());
+  socket.setEncoding('utf8');
+  let inbox = '';
+  socket.on('data', chunk => {
+    inbox += chunk;
+    if (inbox.length > 256 * 1024) { connection.dispose(); return; }
+    for (let end; (end = inbox.indexOf('\n')) !== -1;) {
+      const line = inbox.slice(0, end);
+      inbox = inbox.slice(end + 1);
+      let frame;
+      try { frame = JSON.parse(line); } catch { connection.dispose(); return; }
+      const next = frame?.type === 'options' ? validOptions(frame.options) : null;
+      if (!next) { connection.dispose(); return; }
+      hook.setOptions(next);
+    }
+  });
   socket.write(JSON.stringify({ type: 'hello', token: config.token, pid: process.pid }) + '\n');
   globalThis.__openqq_hook = connection;
   try { return hook.hookWrapper(wrapper); }
   catch (error) { connection.dispose(); throw error; }
 }
 
-module.exports = { createSessionHook, startNative };
+module.exports = { createSessionHook, startNative, validOptions };

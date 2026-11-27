@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { bootstrapInput, detectQQRoot, inspectQQ, isQQProcessRunning, probeNative, resolveLinuxWrapper, verifiedVersions } from './qq.mjs';
 import { createNativeChannel } from './ipc.mjs';
-import { createOutbox, dayInZone } from './outbox.mjs';
+import { createOutbox, dayInZone, writeJson } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
 import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
@@ -24,6 +24,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   hours: { type: 'string', default: '24' },
   limit: { type: 'string', default: '500' },
   text: { type: 'boolean', default: false },
+  all: { type: 'boolean', default: false },
 } });
 const dataDir = resolve(values.data);
 
@@ -46,6 +47,10 @@ function checkQQ(config) {
   return qq;
 }
 
+// What the in-QQ receiver fetches, and for which groups (empty list = all).
+const receiverOptions = config => ({ watch: config.groups, forwards: config.expandForwards, images: config.downloadImages,
+  imageMinBytes: config.imageMinKB * 1024, noticePollMinutes: config.noticePollMinutes });
+
 async function start(config) {
   const qq = checkQQ(config);
   const native = probeNative(projectDir);
@@ -56,6 +61,7 @@ async function start(config) {
   const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: config.keepDays });
   const todos = createTodoFile(join(dataDir, 'todos.json'));
   const collector = createCollector({ config, outbox, todos, webhook: createWebhook(config.webhook), log });
+  collector.setState('starting', { pid: process.pid });
   const pruned = outbox.prune();
   if (pruned.length) log.info(`删除了 ${pruned.length} 个超过 ${config.keepDays} 天的消息文件`);
   const pruneTimer = setInterval(() => outbox.prune(), 6 * 3600 * 1000);
@@ -69,6 +75,16 @@ async function start(config) {
   const onSignal = signal => finish({ code: 0, reason: `收到 ${signal}` });
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  // `openmuse-qq watch` changed the group list: re-read the config and tell QQ, without restarting it.
+  const onReload = () => {
+    try {
+      const next = loadConfig(values.config);
+      collector.reconfigure(next);
+      const live = channel.send({ type: 'options', options: receiverOptions(next) });
+      log.info(`已重新读取配置：${next.groups.length ? `读取 ${next.groups.length} 个群` : '读取所有群'}${live ? '' : '（QQ 还没连上，连上后按新名单）'}`);
+    } catch (error) { log.error(`重新读取配置失败，继续用原来的：${error.message}`); }
+  };
+  process.on('SIGHUP', onReload);
 
   channel.events.on('connected', ({ pid }) => {
     clearTimeout(startupTimer);
@@ -106,9 +122,7 @@ async function start(config) {
   driver.stdin.on('error', () => {});
   driver.stdin.write(bootstrapInput({ executable: qq.executable, wrapper: resolveLinuxWrapper(qq), dll: native.dll,
     payload: join(projectDir, 'native', 'session.cjs'), pipe: channel.path, token: channel.token,
-    // What the in-QQ receiver fetches, and for which groups (empty list = all).
-    options: { watch: config.groups, forwards: config.expandForwards, images: config.downloadImages, imageMinBytes: config.imageMinKB * 1024,
-      noticePollMinutes: config.noticePollMinutes } }));
+    options: receiverOptions(config) }));
   // QQ inherits the launcher's stdio: keep all of it in data/qq.log, show only the bootstrap stages.
   for (const stream of [driver.stdout, driver.stderr]) {
     stream.on('data', chunk => { if (!qqLog.writableEnded) qqLog.write(chunk); });
@@ -123,6 +137,7 @@ async function start(config) {
   (code ? log.error : log.info)(`停止：${reason}`);
   process.removeListener('SIGINT', onSignal);
   process.removeListener('SIGTERM', onSignal);
+  process.removeListener('SIGHUP', onReload);
   clearInterval(pruneTimer);
   // Every message is already on disk; this only finishes the webhook batches (bounded, so a dead endpoint cannot block shutdown).
   if (collector.pending) log.info(`推送剩余 ${collector.pending} 条消息…`);
@@ -186,11 +201,61 @@ function printNew(config) {
   console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}`);
 }
 
+// Is `pid` an `openmuse-qq start` of ours (and not some other process that reused the number)?
+function runningStart(pid) {
+  try {
+    const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
+    return args.includes('start') && args.some(arg => arg.endsWith('src/main.mjs'));
+  } catch { return false; }
+}
+
+// `watch [群号…] [--all]`: which groups to read. Writes the list where it already lives (the groups file shared with
+// listener/, or `groups` in the config file) and tells a running `start` to switch at once, without restarting QQ.
+function watchGroups(config, ids) {
+  const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: 3650 });
+  const known = new Map((outbox.read('groups.json', {}).groups ?? []).map(group => [group.id, group.name]));
+  const nameOf = id => config.groupNames[id] || known.get(id) || '';
+  if (!ids.length && !values.all) {
+    if (!config.groups.length) { console.log('当前读取所有群'); return; }
+    console.log(`当前读取 ${config.groups.length} 个群：`);
+    for (const id of config.groups) console.log(`${id} | ${nameOf(id) || '(未知群名)'}`);
+    return;
+  }
+  if (ids.length && values.all) throw new Error('群号和 --all 只能选一个');
+  for (const id of ids) if (!/^[1-9]\d{4,11}$/.test(id)) throw new Error(`群号 ${id} 无效`);
+  const list = [...new Set(ids)];
+  const configPath = resolve(values.config);
+  let raw = {};
+  try { raw = JSON.parse(readFileSync(configPath, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw new Error(`读取配置 ${configPath} 失败：${error.message}`); }
+  let target;
+  if (config.groupsFile) {
+    if (values.all) throw new Error(`群列表写在 ${config.groupsFile}（和 listener 共用，listener 把空列表当成一个都不读），不能用 --all；把要读的群号都列出来`);
+    writeJson(config.groupsFile, list.map(id => ({ id: Number(id), ...(nameOf(id) ? { name: nameOf(id) } : {}) })));
+    // Groups written into the config itself would still be merged in: the file is now the whole list.
+    if (Array.isArray(raw.groups) && raw.groups.length) { raw.groups = []; writeJson(configPath, raw); }
+    target = config.groupsFile;
+  } else {
+    raw.groups = values.all ? [] : list.map(id => (nameOf(id) ? { id: Number(id), name: nameOf(id) } : Number(id)));
+    mkdirSync(dirname(configPath), { recursive: true });
+    writeJson(configPath, raw);
+    target = configPath;
+  }
+  const next = loadConfig(values.config);
+  console.log(`已保存：${next.groups.length ? `读取 ${next.groups.length} 个群` : '读取所有群'}（写入 ${target}）`);
+  const pid = outbox.read('status.json', {}).pid;
+  if (Number.isInteger(pid) && runningStart(pid)) {
+    process.kill(pid, 'SIGHUP');
+    console.log(`正在运行的程序（PID ${pid}）已按新名单读取，QQ 不用重启`);
+  } else console.log('没有正在运行的程序，下次启动时生效');
+}
+
 const usage = `用法: openmuse-qq <命令>
   start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl，通知类消息记到 <数据目录>/todos.json
   new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
                  每次最多 --limit 条（默认 500），more=true 时带上新游标再读
   groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
+  watch [群号…]  设定读取哪些群（列出全部要读的群号；--all 读所有群；不带参数显示当前名单），正在运行时立即生效
   replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json
   doctor         检查 QQ、原生引导器和配置
 选项: --config <路径>  --data <目录>  --verbose（逐条打印收到的消息）`;
@@ -207,6 +272,7 @@ try {
       keepDays: config.keepDays, webhook: Boolean(config.webhook.url), dataDir }, null, 2));
   } else if (command === 'groups') printGroups();
   else if (command === 'new') printNew(config);
+  else if (command === 'watch') watchGroups(config, positionals.slice(1));
   else if (command === 'replay') {
     const days = positionals[1] === undefined ? 0 : Number(positionals[1]);
     if (!Number.isInteger(days) || days < 0) throw new Error('用法: openmuse-qq replay [天数]');

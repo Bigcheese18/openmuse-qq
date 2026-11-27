@@ -121,7 +121,13 @@ setsid nohup bash -c 'while :; do scripts/run.sh; code=$?; { [ "$code" = 0 ] || 
 node src/main.mjs groups
 ```
 
-输出 `群号 | 群名 | 人数 | 在收/不收`，和 A 路 `getgroups.mjs` 的用途一样。把要收的写进 `groups` 或 `groupsFile`，重启生效。
+输出 `群号 | 群名 | 人数 | 在收/不收`，和 A 路 `getgroups.mjs` 的用途一样。改名单：
+
+```bash
+node src/main.mjs watch 123456789 987654321
+```
+
+列出**全部**要读的群号（不是增量）；`--all` 读所有群；不带参数显示当前名单。用了共用的群列表文件（`OPENMUSE_GROUPS_FILE` / `groupsFile`）就写那个文件（listener 格式，A 路也跟着变），否则写配置文件的 `groups`。正在运行的程序会马上换名单，QQ 不用重启，也就不会卡在登录界面。
 
 ## 5. 主号切换验证 B 路
 

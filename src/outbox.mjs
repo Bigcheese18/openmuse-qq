@@ -35,7 +35,7 @@ export function readJson(path, fallback) {
   }
 }
 
-function writeJson(path, value) {
+export function writeJson(path, value) {
   const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try { writeFileSync(temp, JSON.stringify(value, null, 2) + '\n'); renameSync(temp, path); }
   finally { rmSync(temp, { force: true }); }

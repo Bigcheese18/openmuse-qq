@@ -368,6 +368,11 @@ function createReceiver(session, self, emit, current, options = {}) {
     }
   }
   receive.dispose = () => { for (const timer of timers) clearTimeout(timer); timers.clear(); };
+  // A new watch list takes effect for the next message and the next announcement poll.
+  receive.setOptions = next => {
+    if (Array.isArray(next.watch)) { watched.clear(); for (const id of next.watch) watched.add(String(id)); }
+    for (const key of ['forwards', 'images', 'imageMinBytes', 'noticePollMinutes']) if (key in next) opts[key] = next[key];
+  };
   return receive;
 }
 

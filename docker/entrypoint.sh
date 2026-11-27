@@ -9,6 +9,6 @@ case "${1:-start}" in
     # The VNC port is published on the host's 127.0.0.1 only (compose.yaml), so inside the container it listens on all interfaces.
     export OPENMUSE_VNC_LISTEN=all
     exec /app/scripts/run.sh "$@" ;;
-  doctor|help|groups|replay|new) exec node /app/src/main.mjs "$@" ;;
+  doctor|help|groups|replay|new|watch) exec node /app/src/main.mjs "$@" ;;
   *) exec "$@" ;;
 esac

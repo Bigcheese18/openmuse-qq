@@ -8,7 +8,7 @@ openmuse-qq 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的修改版�
 - 删除 WebUI、配置向导、终端交互、OneBot v11（正向/反向 WebSocket、HTTP、HTTP 上报）、全部发送与群管动作、
   图形化 Bot 与 AI 接入、AI 生图、MCP Server、SDK、发送用的媒体处理与媒体文件服务，以及 Windows 原生部分。
 - `native/launch_linux.cpp`、`native/bootstrap_linux.cpp`、`test/native-fixture.cpp`、`docker/install-qq.mjs` 原样保留。
-- `native/session.cjs` 只保留会话挂接，去掉动作通道，IPC 改为单向；`native/receive.cjs` 只把群消息转成文本事件，
+- `native/session.cjs` 只保留会话挂接，去掉动作通道，主程序发进 QQ 的只剩「更新读取名单」一种消息；`native/receive.cjs` 只把群消息转成文本事件，
   其中 UID → QQ 号的查询顺序、合并转发获取（`getMultiMsg`）、图片下载（`downloadRichMedia`）、撤回识别取自 OpenQQ 的
   `native/events.cjs`，群公告获取（`getGroupBulletinList` 与 pskey）取自 `native/extended.cjs`，只对在收的群执行。
 - `src/qq.mjs`、`src/ipc.mjs` 由 OpenQQ 的 `src/qq.mjs`、`src/env.mjs`、`src/ipc.mjs` 精简而来。

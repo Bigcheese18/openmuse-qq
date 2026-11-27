@@ -1,5 +1,6 @@
-// One-way event channel from the script inside QQ to this process: a Unix socket in a 0700 temp dir,
-// authenticated by a one-time token. Derived from OpenQQ's src/ipc.mjs (AGPL-3.0-or-later), action requests removed.
+// Event channel from the script inside QQ to this process: a Unix socket in a 0700 temp dir, authenticated by a
+// one-time token. The only message going the other way is a settings update (`send`).
+// Derived from OpenQQ's src/ipc.mjs (AGPL-3.0-or-later), action requests removed.
 import { createServer } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -60,6 +61,12 @@ export async function createNativeChannel() {
   }
   return {
     events, path, token,
+    // Returns false when QQ is not connected (the settings then apply at the next start).
+    send(message) {
+      if (!authenticated?.writable || authenticated.destroyed) return false;
+      authenticated.write(JSON.stringify(message) + '\n');
+      return true;
+    },
     async close() {
       for (const socket of sockets) socket.destroy();
       await new Promise(done => server.close(done));
