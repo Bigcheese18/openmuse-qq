@@ -2,14 +2,16 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { validateConfig } from '../src/config.mjs';
+import { join, resolve } from 'node:path';
+import { loadConfig, validateConfig } from '../src/config.mjs';
 import { createBatcher } from '../src/batcher.mjs';
 import { createOutbox, isoInZone, dayInZone } from '../src/outbox.mjs';
 import { createCollector } from '../src/collector.mjs';
 import { createWebhook } from '../src/webhook.mjs';
+import { createTodoFile } from '../src/todos.mjs';
 
 const NOW = Date.parse('2026-11-27T16:30:00Z'); // 00:30 on 11-28 in Asia/Shanghai: the UTC and local dates differ
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -90,7 +92,7 @@ test('collector: saves watched group messages for Muse and skips own, old and re
   collector.handle(first);
   collector.handle(message('别的群的消息', { group: { id: '999999', name: '游戏群' } }));
   collector.handle(message('我自己发的', { from_self: true, sender: { id: '10001', uid: 'u_self', name: '我' } }));
-  collector.handle(message('很久以前', { msg: { id: 'old', seq: '1', time: Math.floor(NOW / 1000) - 13 * 3600 } }));
+  collector.handle(message('很久以前', { msg: { id: 'old', seq: '1', time: Math.floor(NOW / 1000) - 25 * 3600 } }));
   collector.handle(message('收到', { sender: { id: '30003', uid: 'u_b', name: '李四' } }));
   await collector.close();
 
@@ -163,4 +165,59 @@ test('webhook: bearer token, HMAC signature, retry on 5xx, no retry on 4xx', asy
   await assert.rejects(send({}), /HTTP 400/);
   assert.equal(requests.length, 3);
   assert.equal(createWebhook({ url: '' }), null);
+});
+
+test('config: groupsFile reads the listener groups.json as is; its names win in todos', t => {
+  const dir = tempDir(t);
+  writeFileSync(join(dir, 'groups.json'), JSON.stringify([{ id: 123456789, name: '模电群' }, { id: 987654321 }]));
+  writeFileSync(join(dir, 'openmuse-qq.json'), JSON.stringify({ groupsFile: 'groups.json', groups: [111111] }));
+  const config = loadConfig(join(dir, 'openmuse-qq.json'), {});
+  assert.deepEqual(config.groups, ['111111', '123456789', '987654321']);
+  assert.deepEqual(config.groupNames, { 123456789: '模电群' });
+  const fromEnv = loadConfig(join(dir, 'missing.json'), { OPENMUSE_GROUPS_FILE: join(dir, 'groups.json') });
+  assert.deepEqual(fromEnv.groups, ['123456789', '987654321']);
+  writeFileSync(join(dir, 'bad.json'), '{"id": 1}');
+  assert.throws(() => loadConfig(join(dir, 'missing.json'), { OPENMUSE_GROUPS_FILE: join(dir, 'bad.json') }), /必须是数组/);
+});
+
+test('collector: notices become todos.json records in the listener format, once per message', async t => {
+  const dir = tempDir(t);
+  const config = validateConfig({ groups: [{ id: 123456, name: '模电群（白名单里的名字）' }] }, {});
+  const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
+  const todos = createTodoFile(join(dir, 'todos.json'));
+  const collector = createCollector({ config, outbox, todos, log: quiet, now: () => NOW });
+  const notice = message('@全体成员 第3次作业已发布，截止12月7日23点59分。', { at_all: true });
+  collector.handle(notice);
+  collector.handle(message('收到'));
+  collector.handle(message('明天交作业，扩列加我有利润'));
+  collector.handle({ type: 'group_list', groups: [{ id: '123456', name: '25电气2模电群', memberCount: 120 }, { id: '999999', name: '游戏群', memberCount: 50 }] });
+  await collector.close();
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8')), [{
+    message_id: `123456:${notice.msg.id}`, title: '@全体成员 第3次作业已发布，截止12月7日23点59分。', group_id: 123456,
+    group_name: '模电群（白名单里的名字）', sender: '张三', due: '2026-12-07', due_label: '12月7日', created_at: '2026-11-27T16:29:00.000Z',
+  }]);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8')).todosSinceStart, 1);
+  const groups = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')).groups;
+  assert.deepEqual(groups.map(g => [g.id, g.name, g.memberCount, g.watched, g.messages]),
+    [['123456', '25电气2模电群', 120, true, 3], ['999999', '游戏群', 50, false, 0]]);
+  // A second file object (a restart) does not add the same message again.
+  assert.equal(createTodoFile(join(dir, 'todos.json')).add({ message_id: `123456:${notice.msg.id}` }), false);
+});
+
+test('CLI: groups lists the joined groups, replay rebuilds todos from saved messages', t => {
+  const dir = tempDir(t);
+  const main = resolve(import.meta.dirname, '../src/main.mjs');
+  const run = (...args) => execFileSync(process.execPath, [main, ...args, '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' });
+  writeFileSync(join(dir, 'groups.json'), JSON.stringify({ groups: [{ id: '123456', name: '模电群', memberCount: 120, watched: true }] }));
+  assert.equal(run('groups'), '123456 | 模电群 | 120人 | 在收\nTOTAL 1\n');
+  mkdirSync(join(dir, 'messages'), { recursive: true });
+  const today = dayInZone(Date.now(), 'Asia/Shanghai');
+  const record = (id, text) => JSON.stringify({ id, time: `${today}T09:00:00+08:00`, group: { id: '123456', name: '模电群' },
+    sender: { id: '1', name: '张三' }, text, atMe: false, atAll: false });
+  writeFileSync(join(dir, 'messages', `${today}.jsonl`), [record('123456:1', '下周交实验报告'), record('123456:2', '好的'), 'not json'].join('\n') + '\n');
+  writeFileSync(join(dir, 'messages', '2020-01-01.jsonl'), record('123456:0', '明天交作业') + '\n');
+  assert.match(run('replay', '1'), /scanned 2 group messages in 1 files, added 1 todos, total 1/);
+  assert.match(run('replay'), /scanned 3 group messages in 2 files, added 1 todos, total 2/);
+  assert.match(run('replay'), /added 0 todos, total 2/);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8')).map(todo => todo.title), ['下周交实验报告', '明天交作业']);
 });

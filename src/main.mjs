@@ -1,17 +1,19 @@
 #!/usr/bin/env node
-// openmuse-qq: start QQ NT with the native hook and save its group messages where Muse can read them.
+// openmuse-qq: start QQ NT with the native hook; save group messages and notice todos where Muse can read them.
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { bootstrapInput, detectQQRoot, inspectQQ, isQQProcessRunning, probeNative, resolveLinuxWrapper, verifiedVersions } from './qq.mjs';
 import { createNativeChannel } from './ipc.mjs';
-import { createOutbox } from './outbox.mjs';
+import { createOutbox, dayInZone } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
-import { createCollector } from './collector.mjs';
+import { createCollector, todoForRecord } from './collector.mjs';
+import { createTodoFile } from './todos.mjs';
+import { isNotice } from './todo-rules.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -48,7 +50,8 @@ async function start(config) {
   if (!qq.targetMatch) log.warn(`QQ ${qq.version} 未经实机验证（已验证：${verifiedVersions.join('、')}），如有异常看 ${join(dataDir, 'qq.log')}`);
 
   const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: config.keepDays });
-  const collector = createCollector({ config, outbox, webhook: createWebhook(config.webhook), log });
+  const todos = createTodoFile(join(dataDir, 'todos.json'));
+  const collector = createCollector({ config, outbox, todos, webhook: createWebhook(config.webhook), log });
   const pruned = outbox.prune();
   if (pruned.length) log.info(`删除了 ${pruned.length} 个超过 ${config.keepDays} 天的消息文件`);
   const pruneTimer = setInterval(() => outbox.prune(), 6 * 3600 * 1000);
@@ -71,7 +74,8 @@ async function start(config) {
   });
   channel.events.on('event', event => {
     switch (event.type) {
-      case 'group_message': collector.handle(event); break;
+      case 'group_message':
+      case 'group_list': collector.handle(event); break;
       case 'session_ready':
         collector.setState('online', { qq: String(event.self_id) });
         log.info(`QQ ${event.self_id} 已登录，开始保存${config.groups.length ? ` ${config.groups.length} 个群` : '所有群'}的消息到 ${join(dataDir, 'messages')}`);
@@ -126,9 +130,39 @@ async function start(config) {
   return code;
 }
 
+// `groups`: the account's groups from groups.json (QQ pushes the list after login), to pick the ones to watch.
+function printGroups() {
+  const { groups = [] } = createOutbox(dataDir, { timeZone: 'UTC', keepDays: 3650 }).read('groups.json', {});
+  if (!groups.length) throw new Error(`${join(dataDir, 'groups.json')} 还没有群：先 start 登录一次，QQ 推来群列表后再运行`);
+  for (const g of groups) console.log(`${g.id} | ${g.name || '(未知群名)'} | ${g.memberCount ?? '?'}人 | ${g.watched ? '在收' : '不收'}`);
+  console.log(`TOTAL ${groups.length}`);
+}
+
+// `replay [天数]`: run the todo rules again over saved messages (default: all files still kept) into todos.json.
+// Same job as listener/replay.mjs; useful after changing the keywords in src/todo-rules.mjs.
+function replay(config, days) {
+  const dir = join(dataDir, 'messages');
+  const since = days ? dayInZone(Date.now() - (days - 1) * 86400000, config.timezone) : '';
+  const files = existsSync(dir) ? readdirSync(dir).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) && name >= since).sort() : [];
+  const todos = createTodoFile(join(dataDir, 'todos.json'));
+  let scanned = 0, added = 0;
+  for (const name of files) {
+    for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      let record;
+      try { record = JSON.parse(line); } catch { continue; }
+      scanned++;
+      if (isNotice(record.text ?? '') && todos.add(todoForRecord(record, config))) added++;
+    }
+  }
+  console.log(`scanned ${scanned} group messages in ${files.length} files, added ${added} todos, total ${todos.count}`);
+}
+
 const usage = `用法: openmuse-qq <命令>
-  start    启动 QQ，把群消息存到 <数据目录>/messages/YYYY-MM-DD.jsonl 给 Muse 读
-  doctor   检查 QQ、原生引导器和配置
+  start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl，通知类消息记到 <数据目录>/todos.json
+  groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
+  replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json
+  doctor         检查 QQ、原生引导器和配置
 选项: --config <路径>  --data <目录>  --verbose（逐条打印收到的消息）`;
 
 try {
@@ -141,6 +175,11 @@ try {
     console.log(JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, qq, native: probeNative(projectDir),
       qqRunning: isQQProcessRunning(), groups: config.groups.length ? config.groups : 'all', timezone: config.timezone,
       keepDays: config.keepDays, webhook: Boolean(config.webhook.url), dataDir }, null, 2));
+  } else if (command === 'groups') printGroups();
+  else if (command === 'replay') {
+    const days = positionals[1] === undefined ? 0 : Number(positionals[1]);
+    if (!Number.isInteger(days) || days < 0) throw new Error('用法: openmuse-qq replay [天数]');
+    replay(config, days);
   } else { console.log(usage); if (command !== 'help') process.exitCode = 2; }
 } catch (error) {
   log.error(error.message);

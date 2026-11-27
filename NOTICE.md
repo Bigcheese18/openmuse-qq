@@ -11,7 +11,8 @@ openmuse-qq 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的修改版�
 - `native/session.cjs` 只保留会话挂接，去掉动作通道，IPC 改为单向；`native/receive.cjs` 新写，只把群消息转成文本事件
   （UID → QQ 号的查询顺序取自 OpenQQ 的 `native/events.cjs`）。
 - `src/qq.mjs`、`src/ipc.mjs` 由 OpenQQ 的 `src/qq.mjs`、`src/env.mjs`、`src/ipc.mjs` 精简而来。
-- 新增消息输出：`src/collector.mjs`、`src/outbox.mjs`（按天写 JSONL、`groups.json`、`status.json`）、`src/batcher.mjs`、`src/webhook.mjs`。
-  不调用任何大模型 API，整理待办由 Muse 完成。
+- 新增消息输出：`src/collector.mjs`、`src/outbox.mjs`（按天写 JSONL、`groups.json`、`status.json`）、`src/todos.mjs`、
+  `src/batcher.mjs`、`src/webhook.mjs`；待办规则 `src/todo-rules.mjs` 与 `listener/` 共用。不调用任何大模型 API。
+- `scripts/install.sh`、`scripts/run.sh`：不用 Docker 时的安装和启动；`docker/entrypoint.sh` 改为调用 `run.sh`。
 
 OpenQQ 是非官方项目，与腾讯无关；本项目同样如此。

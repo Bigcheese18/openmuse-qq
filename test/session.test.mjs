@@ -99,7 +99,7 @@ test('sync state, kick-offline and group names from the group list are reported'
   const { events, hook, wrapped } = hooked(qq);
   qq.login(wrapped);
   await delay(0);
-  qq.pushGroup('onGroupListUpdate', 1, [{ groupCode: '654321', groupName: '没有 peerName 的群' }]);
+  qq.pushGroup('onGroupListUpdate', 1, [{ groupCode: '654321', groupName: '没有 peerName 的群', memberCount: 289 }]);
   qq.push('onNtMsgSyncStart');
   qq.push('onRecvMsg', [groupMessage({ peerUid: '654321', peerUin: '654321', peerName: '' })]);
   qq.push('onNtMsgSyncEnd');
@@ -107,6 +107,7 @@ test('sync state, kick-offline and group names from the group list are reported'
   await delay(10);
   const message = events.find(e => e.type === 'group_message');
   assert.equal(message.group.name, '没有 peerName 的群');
+  assert.deepEqual(events.find(e => e.type === 'group_list').groups, [{ id: '654321', name: '没有 peerName 的群', memberCount: 289 }]);
   assert.equal(message.syncing, true);
   assert.deepEqual(events.filter(e => e.type === 'sync_state').map(e => e.syncing), [true, false]);
   assert.deepEqual(events.find(e => e.type === 'offline'), { type: 'offline', self_id: '10001', reason: '你的账号在另一台设备登录' });

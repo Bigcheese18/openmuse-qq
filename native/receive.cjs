@@ -51,6 +51,7 @@ function elementText(element, self, flags) {
 function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 } = {}) {
   const uins = new Map();
   const groupNames = new Map();
+  const joined = new Map();
   let syncing = false;
 
   const remember = (uid, uin) => {
@@ -136,7 +137,16 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
     }
     if (source === 'group') {
       if (name === 'onGroupListUpdate' && Array.isArray(args[1])) {
-        for (const item of args[1]) if (validUin(item?.groupCode) && item.groupName) groupNames.set(String(item.groupCode), str(item.groupName));
+        // Update type 3 removes groups (left or disbanded); the others add or refresh them.
+        for (const item of args[1]) {
+          if (!validUin(item?.groupCode)) continue;
+          const id = String(item.groupCode);
+          if (Number(args[0]) === 3) { joined.delete(id); continue; }
+          if (item.groupName) groupNames.set(id, str(item.groupName));
+          const count = Number(item.memberCount);
+          joined.set(id, { id, name: str(item.groupName) || groupNames.get(id) || '', memberCount: Number.isSafeInteger(count) && count > 0 ? count : null });
+        }
+        emit({ type: 'group_list', groups: [...joined.values()] });
       } else if (name === 'onMemberListChange' && args[0]?.infos instanceof Map) {
         for (const [uid, info] of args[0].infos) remember(uid, info?.uin);
       } else if (name === 'onMemberInfoChange' && args[2] instanceof Map) {

@@ -11,7 +11,7 @@
 // 用法：node listener.mjs
 import WebSocket from "ws";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { textOf, extractDue, NOTICE_RE, AD_RE } from "./lib/extract.mjs";
+import { textOf, isNotice, todoFrom } from "./lib/extract.mjs";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const GROUPS_FILE = process.env.GROUPS_FILE || "./groups.json";
@@ -52,22 +52,14 @@ function handleEvent(ev) {
   if (!text) return;
   const sender = ev.sender?.card || ev.sender?.nickname || String(ev.user_id);
   console.log(`[group ${ev.group_id}] ${sender}: ${text.slice(0, 80)}`);
-  if (!NOTICE_RE.test(text) || AD_RE.test(text)) return;
+  if (!isNotice(text)) return;
   if (seen.has(ev.message_id)) return;
   seen.add(ev.message_id);
-  const { due, label } = extractDue(text, ev.time * 1000);
-  const todo = {
-    message_id: ev.message_id,
-    title: text.replace(/\s+/g, " ").slice(0, 100),
-    group_id: ev.group_id,
-    group_name: GROUP_NAMES.get(ev.group_id) || String(ev.group_id),
-    sender,
-    due, due_label: label,
-    created_at: new Date(ev.time * 1000).toISOString(),
-  };
+  const todo = todoFrom({ messageId: ev.message_id, text, groupId: ev.group_id,
+    groupName: GROUP_NAMES.get(ev.group_id) || String(ev.group_id), sender, sentAtMs: ev.time * 1000 });
   todos.push(todo);
   writeFileSync(TODO_FILE, JSON.stringify(todos, null, 2));
-  console.log(`  -> TODO: ${todo.title} | due: ${due || "未识别"}`);
+  console.log(`  -> TODO: ${todo.title} | due: ${todo.due || "未识别"}`);
 }
 
 function connect() {

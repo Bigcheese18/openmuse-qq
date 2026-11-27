@@ -37,9 +37,10 @@ COPY --from=builder /app/native/bin ./native/bin
 COPY package.json LICENSE NOTICE.md ./
 COPY native/session.cjs native/receive.cjs ./native/
 COPY src/ ./src/
+COPY scripts/run.sh ./scripts/run.sh
 COPY config/openmuse-qq.example.json ./config/
 COPY docker/entrypoint.sh /usr/local/bin/openmuse-entrypoint.sh
-RUN chmod +x /usr/local/bin/openmuse-entrypoint.sh && mkdir -p /app/config /app/data
+RUN chmod +x /usr/local/bin/openmuse-entrypoint.sh /app/scripts/run.sh && mkdir -p /app/config /app/data
 
 ENV NODE_ENV=production \
     DISPLAY=:99 \

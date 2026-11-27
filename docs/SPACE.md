@@ -5,12 +5,16 @@
 
 ## 链路总览
 
-- **A 路**：listener 写 `todos.json` → Muse 读到 → 调空间接口导进去。
-- **B 路**：精简版写 `data/messages/YYYY-MM-DD.jsonl` → Muse 读消息 → Muse 自己抽成待办 → 同样导进空间。
+两条路写出**同样格式**的 `todos.json`，导入空间的方式完全一样：
 
-## A 路：todos.json
+- **A 路**：OpenQQ → listener 写 `listener/data/todos.json` → Muse 读到 → 调空间接口导进去。
+- **B 路**：精简版写 `data/todos.json`（Docker 是 `docker-data/data/todos.json`）→ 同上。
 
-`listener/` 写出的每条待办：
+B 路另外还有全量消息 `data/messages/*.jsonl`、群列表 `data/groups.json`、运行状态 `data/status.json`，导入待办用不到，想做更多事（比如在空间里显示「在听 / 已断开」、监听范围）时可以读。
+
+## todos.json
+
+每条待办（两条路都由 `src/todo-rules.mjs` 的 `todoFrom` 生成）：
 
 ```json
 {
@@ -25,8 +29,13 @@
 }
 ```
 
-- `title` 是原文前 100 字；`due` 是抽到的截止日期（`YYYY-MM-DD`，可带时间），抽不到为 `null`。
-- 关键词表和截止时间抽取逻辑见 `listener/lib/extract.mjs`。
+- `title` 是原文前 100 字（空白压成一个空格）。
+- `due` 是抽到的截止日期 `YYYY-MM-DD`，可能带 ` 24:00`（今晚 12 点前）或 ` 晚`（今晚）；抽不到为 `null`。按北京时间算，跨年的「1月5日」算到下一年。
+- `group_name`：白名单（`groups.json`）里写了名字就用它，否则用 QQ 的群名。
+- `created_at` 是消息发送时间（UTC）。
+- 文件是一个数组，只追加；同一条消息只会有一条待办。打勾、编辑、删除都在空间里做，不回写这个文件。
+
+关键词表和截止时间算法见 [`src/todo-rules.mjs`](../src/todo-rules.mjs)。
 
 Muse 按部署位置读文件：
 
@@ -42,28 +51,54 @@ Muse 按部署位置读文件：
 
 触发方式两种：用户在页面上点“更新”，或每 30 分钟自动刷新。
 
-## B 路：messages jsonl
+## 格式对照与要注意的地方
 
-精简版每天写一个文件（按 `timezone` 的本地日期），每行一条群消息，收到就追加：
+- **`message_id` 类型不同**：A 路是 OpenQQ 给的数字（`12`）；B 路是字符串 `"群号:消息号"`（`"123456789:7301234567890123456"`），因为 QQ 原始消息号超过 JS 能精确表示的整数范围。**请 Muse 确认 `importlistenertodos` 收到字符串 `message_id` 不会出错**（比如存进数字列、或按数字比较）。去重本身按标题相似度 + 截止日期，不看这个字段。
+- **截止时间修过一次**（2026-11-27）：之前北京时间 0–8 点发的「今晚/明天」会差一天，跨年日期会进「已过期」。空间里已经导入的旧待办不会自动更正；需要的话用 `summarizeexistingtodos` / `updatetodo` 处理。
+- **两条路不要同时往同一个空间导同一批消息**：同一个号也不能同时跑两条路，正常情况下不会发生；主号切换验证（[DEPLOY.md 第 5 节](DEPLOY.md#5-主号切换验证-b-路)）那段时间只导入 B 路那份。
+- B 路的标题里 @ 显示的是名字（`@张三`），A 路是 QQ 号（`@123456`）；空间导入时会重新总结标题，影响不大。
+
+## B 路的其他文件
+
+### `messages/YYYY-MM-DD.jsonl`
+
+每天一个文件（按 `timezone` 的本地日期），每行一条群消息，收到就追加；超过 `keepDays`（默认 30）天的文件会被删：
 
 ```json
 {"id":"123456789:7301234567890123456","time":"2026-11-23T21:22:05+08:00","group":{"id":"123456789","name":"25电气2模电群"},"sender":{"id":"20002","name":"张三"},"text":"@全体成员 第3次作业已发布，截止12月7日23点59分。","atMe":false,"atAll":true}
 ```
 
-- `id` 是「群号:消息号」，全局唯一；同一条消息只会写一次，重启也不会重复。
-- `time` 带时区偏移的本地时间，不用再换算。
-- `text` 是转好的纯文本：@ 保留原样，图片、文件、语音等变成 `[图片]`、`[文件:周报.docx]`、`[语音:转写文字]`，引用回复变成 `[回复:被引用的话]`，卡片变成 `[卡片:标题]`。
-- 另有 `groups.json`（见过的每个群、是否在监听）和 `status.json`（online / waiting_login / offline 等状态）。
+- `id` 和 B 路待办的 `message_id` 是同一个值，可以从待办找回原消息。
+- `text` 是转好的纯文本：图片、文件、语音等变成 `[图片]`、`[文件:周报.docx]`、`[语音:转写文字]`，引用回复变成 `[回复:被引用的话]`，卡片变成 `[卡片:标题]`。
+- `atMe`：@了挂着的这个号；`atAll`：@全体成员。
 
-Muse 读法：记住读到哪个文件的第几行，下次从那里接着读；超过 `keepDays` 天的文件会被删。Muse 读到消息后，按关键词规则抽待办、排截止时间，再走上面同一套导入接口进空间。
+### `groups.json`
 
-可选 Webhook：配了 `OPENMUSE_WEBHOOK_URL` 后，每个群攒一批 POST 给 Muse（群里安静 90 秒、最多等 10 分钟或满 40 条）；Token / HMAC 签名见 README；失败重试 3 次，消息已落盘不会丢。
+这个号加入的群（QQ 登录后推送的群列表）和收到过消息的群：
 
-## 格式对照与已知缺口
+```json
+{ "updatedAt": "…", "groups": [ { "id": "123456789", "name": "25电气2模电群", "memberCount": 120, "watched": true, "messages": 211, "lastMessageAt": "2026-11-27T18:44:10+08:00" } ] }
+```
 
-- 精简版去掉了 OneBot，所以 `listener/` 接不上精简版，只能接完整 OpenQQ。想让精简版直接出 `todos.json`，需要另加一个按关键词写 `todos.json` 的小功能（待做），或直接让 Muse 读 jsonl（现在就是这么做的）。
-- 空间导入目前按 A 路的 `todos.json` 格式验证过；B 路是 Muse 现读现抽，不依赖 `todos.json` 格式。
-- 空间去重只认标题相似度 + 截止日期；两条路不要同时往同一个空间导同一批消息，会重复。
+### `status.json`
+
+```json
+{ "state": "online", "qq": "2123862754", "since": "…", "lastMessageAt": "…", "savedSinceStart": 211, "todosSinceStart": 3, "watching": ["123456789"], "updatedAt": "…" }
+```
+
+`state`：`starting` → `waiting_login`（QQ 已启动，等扫码 / 点登录）→ `online`；停下来时是 `stopped`、`offline`（被踢下线，要人重新登录）或 `failed`。
+
+### 可选 Webhook
+
+在 `.env` 里设 `OPENMUSE_WEBHOOK_URL`，每个群攒一小批（群里安静 90 秒、最多等 10 分钟或满 40 条）就 POST 一次全量消息：
+
+```json
+{ "type": "qq.group_messages", "group": { "id": "123456789", "name": "25电气2模电群" }, "messages": [ /* 和 jsonl 每行同样的结构 */ ], "source": "openmuse-qq", "sentAt": "…" }
+```
+
+- 设了 `OPENMUSE_WEBHOOK_TOKEN`：带 `Authorization: Bearer <token>`。
+- 设了 `OPENMUSE_WEBHOOK_SECRET`：带 `X-Signature: sha256=<对原始 body 的 HMAC-SHA256>`。
+- 5xx、超时会重试 3 次；失败只记日志，消息已经先写进文件。
 
 ## 空间接口一览（给 Muse 看的）
 

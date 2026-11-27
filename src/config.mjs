@@ -1,14 +1,19 @@
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 export const defaults = {
   qqRoot: '',
   // Decides the date in messages/YYYY-MM-DD.jsonl and the offset written into each message's time.
   timezone: 'Asia/Shanghai',
-  // QQ group numbers to save. Empty = every group the account is in.
+  // Groups to save: QQ numbers, or listener-style { "id": 123, "name": "模电群" } (the name then wins in todos.json).
+  // Empty = every group the account is in.
   groups: [],
+  // A listener/groups.json to read the list from (A route's file works as is); merged with `groups`.
+  groupsFile: '',
   ignoreSelf: true,
   // Offline sync replays missed messages when QQ starts; older than this are skipped.
-  maxAgeMinutes: 720,
+  // 24 hours covers a machine that sleeps (InstaBox) and catches up when it wakes.
+  maxAgeMinutes: 1440,
   // messages/*.jsonl older than this many days are deleted.
   keepDays: 30,
   // Only used for the webhook: messages of one group are pushed together.
@@ -36,14 +41,19 @@ export function validateConfig(raw = {}, env = process.env) {
   const timezone = raw.timezone ?? defaults.timezone;
   try { new Intl.DateTimeFormat('zh-CN', { timeZone: timezone }); } catch { fail('timezone 不是有效的 IANA 时区'); }
   const groups = raw.groups ?? defaults.groups;
-  if (!Array.isArray(groups) || groups.length > 500) fail('groups 必须是群号数组');
+  if (!Array.isArray(groups) || groups.length > 2000) fail('groups 必须是群号或 { id, name } 的数组');
+  const groupNames = {};
   const config = {
     qqRoot: text(env.OPENMUSE_QQ_ROOT ?? raw.qqRoot ?? defaults.qqRoot, 'qqRoot'),
     timezone,
-    groups: groups.map(value => {
-      if (!/^[1-9]\d{4,11}$/.test(String(value))) fail(`群号 ${value} 无效`);
-      return String(value);
-    }),
+    groups: [...new Set(groups.map(entry => {
+      const id = String(entry !== null && typeof entry === 'object' ? entry.id : entry);
+      if (!/^[1-9]\d{4,11}$/.test(id)) fail(`群号 ${id} 无效`);
+      if (typeof entry?.name === 'string' && entry.name.trim()) groupNames[id] = entry.name.trim();
+      return id;
+    }))],
+    groupNames,
+    groupsFile: text(raw.groupsFile ?? defaults.groupsFile, 'groupsFile'),
     ignoreSelf: bool(raw.ignoreSelf ?? defaults.ignoreSelf, 'ignoreSelf'),
     maxAgeMinutes: int(raw.maxAgeMinutes ?? defaults.maxAgeMinutes, 'maxAgeMinutes', 1, 7 * 24 * 60),
     keepDays: int(raw.keepDays ?? defaults.keepDays, 'keepDays', 1, 3650),
@@ -73,6 +83,14 @@ export function loadConfig(path, env = process.env) {
   try { raw = JSON.parse(readFileSync(path, 'utf8')); }
   catch (error) {
     if (error.code !== 'ENOENT') throw new Error(`读取配置 ${path} 失败：${error.message}`);
+  }
+  // OPENMUSE_GROUPS_FILE is relative to the working directory, groupsFile to the config file.
+  const groupsFile = env.OPENMUSE_GROUPS_FILE ? resolve(env.OPENMUSE_GROUPS_FILE) : raw.groupsFile ? resolve(dirname(path), raw.groupsFile) : '';
+  if (groupsFile) {
+    let list;
+    try { list = JSON.parse(readFileSync(groupsFile, 'utf8')); } catch (error) { throw new Error(`读取群列表 ${groupsFile} 失败：${error.message}`); }
+    if (!Array.isArray(list)) throw new Error(`群列表 ${groupsFile} 必须是数组，格式同 listener/groups.example.json`);
+    raw = { ...raw, groups: [...(raw.groups ?? []), ...list], groupsFile };
   }
   return validateConfig(raw, env);
 }

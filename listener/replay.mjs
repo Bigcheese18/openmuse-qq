@@ -5,7 +5,7 @@
 //   日志默认是 OpenQQ 启动时输出的 openqq-start.log（里面混着 OneBot 事件 JSON 行）。
 //   环境变量 DATA_DIR / GROUPS_FILE 和 listener.mjs 相同。
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { textOf, extractDue, NOTICE_RE, AD_RE } from "./lib/extract.mjs";
+import { textOf, isNotice, todoFrom } from "./lib/extract.mjs";
 
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const GROUPS_FILE = process.env.GROUPS_FILE || "./groups.json";
@@ -40,18 +40,11 @@ for (const line of lines) {
   if (!ALLOWED_GROUPS.has(ev.group_id)) continue;
   scanned++;
   const text = textOf(ev).trim();
-  if (!text || !NOTICE_RE.test(text) || AD_RE.test(text) || seen.has(ev.message_id)) continue;
+  if (!text || !isNotice(text) || seen.has(ev.message_id)) continue;
   seen.add(ev.message_id);
-  const { due, label } = extractDue(text, ev.time * 1000);
-  todos.push({
-    message_id: ev.message_id,
-    title: text.replace(/\s+/g, " ").slice(0, 100),
-    group_id: ev.group_id,
-    group_name: GROUP_NAMES.get(ev.group_id) || String(ev.group_id),
-    sender: ev.sender?.card || ev.sender?.nickname || String(ev.user_id),
-    due, due_label: label,
-    created_at: new Date(ev.time * 1000).toISOString(),
-  });
+  todos.push(todoFrom({ messageId: ev.message_id, text, groupId: ev.group_id,
+    groupName: GROUP_NAMES.get(ev.group_id) || String(ev.group_id),
+    sender: ev.sender?.card || ev.sender?.nickname || String(ev.user_id), sentAtMs: ev.time * 1000 }));
   added++;
 }
 

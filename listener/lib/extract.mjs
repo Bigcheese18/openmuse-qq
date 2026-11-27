@@ -18,26 +18,6 @@ export function textOf(msg) {
   return msg.raw_message || "";
 }
 
-// 截止时间抽取：返回 { due, label }，due 为 ISO 日期或 null。
-// 注意：中文相对时间（今晚/明天/下周）是按消息发送时间算的，不是按运行时间。
-export function extractDue(text, now) {
-  const d = new Date(now);
-  const fmt = (dt) => dt.toISOString().slice(0, 10);
-  if (/今晚\s*12\s*点|今晚\s*24\s*点|截止今晚/.test(text)) {
-    const dt = new Date(d); dt.setHours(24, 0, 0, 0);
-    return { due: fmt(dt) + " 24:00", label: "今晚12点前" };
-  }
-  if (/今晚/.test(text)) return { due: fmt(d) + " 晚", label: "今晚" };
-  if (/明天/.test(text)) { const dt = new Date(d); dt.setDate(dt.getDate() + 1); return { due: fmt(dt), label: "明天" }; }
-  if (/下下周/.test(text)) { const dt = new Date(d); dt.setDate(dt.getDate() + 14); return { due: fmt(dt), label: "下下周" }; }
-  if (/下周/.test(text)) { const dt = new Date(d); dt.setDate(dt.getDate() + 7); return { due: fmt(dt), label: "下周" }; }
-  if (/本周/.test(text)) return { due: fmt(d), label: "本周" };
-  const m = text.match(/(\d{1,2})月(\d{1,2})[日号]/);
-  if (m) return { due: `${d.getFullYear()}-${String(m[1]).padStart(2, "0")}-${String(m[2]).padStart(2, "0")}`, label: `${m[1]}月${m[2]}日` };
-  return { due: null, label: null };
-}
-
-// 通知关键词：命中才抽成待办。按自己的群改。
-export const NOTICE_RE = /(作业|实验报告|截止|提交|上交|创建工程|考试|团费|报名|登记|问卷|第二课堂|签字材料|活动|讲座|竞赛|学分)/;
-// 广告关键词：命中直接丢掉。
-export const AD_RE = /(利润|到账|多撸|微信机器人|扩列|交友|RAMPART)/;
+// 关键词、截止时间和待办格式放在 src/todo-rules.mjs，A 路（这里）和 B 路（src/ 精简版）共用，
+// 两边写出的 todos.json 完全一致。截止时间按北京时间算，跨年的「1月5日」会算到下一年。
+export { extractDue, NOTICE_RE, AD_RE, isNotice, todoFrom } from "../../src/todo-rules.mjs";
