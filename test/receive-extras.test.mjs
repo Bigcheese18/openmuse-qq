@@ -1,0 +1,163 @@
+// The in-QQ receiver's network work: merged forwards, image downloads, announcements, recalls (all on a mock QQ session).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import sessionModule from '../native/session.cjs';
+import receiveModule from '../native/receive.cjs';
+
+const SELF = { selfUin: '10001', selfUid: 'u_self' };
+const WATCHED = '123456';
+const OTHER = '999999';
+const T = content => ({ elementType: 1, textElement: { content, atType: 0 } });
+
+function mockQQ(t, { bulletin } = {}) {
+  const calls = { multi: [], download: [], bulletin: [], pskey: 0 };
+  const listeners = { msg: [], group: [] };
+  const dir = mkdtempSync(join(tmpdir(), 'omq-media-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const push = (kind, name, ...args) => listeners[kind].forEach(listener => listener[name]?.(...args));
+  const msgService = {
+    addKernelMsgListener(listener) { listeners.msg.push(listener); return 'm'; },
+    removeKernelMsgListener() {},
+    async getMultiMsg(peer, root, parent) {
+      calls.multi.push([peer.peerUid, root, parent]);
+      if (parent === root) return { result: 0, msgList: [
+        { msgId: '801', msgTime: '1764230000', sendMemberName: '辅导员', elements: [T('下周一交课设报告')] },
+        { msgId: '802', msgTime: '1764230060', sendNickName: '班长', elements: [{ elementType: 16, multiForwardMsgElement: {} }] },
+      ] };
+      return { result: 0, msgList: [{ msgId: '901', msgTime: '1764229000', sendMemberName: '老师', elements: [T('周五前填问卷'), { elementType: 2, picElement: {} }] }] };
+    },
+    async downloadRichMedia(params) {
+      calls.download.push(params.elementId);
+      const filePath = join(dir, `${params.elementId}.jpg`);
+      setTimeout(() => {
+        writeFileSync(filePath, 'jpeg bytes');
+        push('msg', 'onRichMediaDownloadComplete', { msgId: params.msgId, msgElementId: params.elementId, thumbSize: 1, filePath: join(dir, 'thumb.jpg') });
+        push('msg', 'onRichMediaDownloadComplete', { msgId: params.msgId, msgElementId: params.elementId, thumbSize: 0, fileErrCode: 0, fileErrMsg: '', filePath });
+      }, 5);
+      return { result: 0 };
+    },
+  };
+  const groupService = {
+    addKernelGroupListener(listener) { listeners.group.push(listener); return 'g'; },
+    removeKernelGroupListener() {},
+    async getGroupBulletinList(groupCode, pskey, _seq, req) {
+      calls.bulletin.push([groupCode, pskey, req.num]);
+      return bulletin ? bulletin(groupCode, push) : { result: 0, feeds: [] };
+    },
+  };
+  const session = {
+    init(config, _d, _x, callbacks) { queueMicrotask(() => callbacks.onSessionInitComplete({ result: 0 })); },
+    getMsgService: () => msgService,
+    getGroupService: () => groupService,
+    getTipOffService: () => ({ async getPskey(domains) { calls.pskey++; return { result: 0, domainPskeyMap: new Map([[domains[0], 'SECRET-PSKEY']]) }; } }),
+    getUixConvertService: () => ({ getUin: async () => ({ uinInfo: new Map() }) }),
+    getProfileService: () => ({ getUinByUid: async () => new Map() }),
+  };
+  return { calls, push, dir, session };
+}
+
+async function start(t, qq, options) {
+  const events = [];
+  const hook = sessionModule.createSessionHook(event => events.push(event), { watch: [WATCHED], noticePollMinutes: 0, ...options });
+  t.after(() => hook.dispose());
+  const wrapped = hook.hookWrapper({ NodeIQQNTWrapperSession: { create: () => qq.session } });
+  wrapped.NodeIQQNTWrapperSession.create().init(SELF, {}, {}, {});
+  await delay(0);
+  return events;
+}
+const groupMsg = (groupId, msgId, elements, extra = {}) => ({ chatType: 2, msgId, msgSeq: '1', msgTime: String(Math.floor(Date.now() / 1000)),
+  peerUid: groupId, peerUin: groupId, peerName: '群', senderUid: 'u_a', senderUin: '20002', sendMemberName: '张三', elements, ...extra });
+const until = async (check, ms = 2000) => { for (let i = 0; i < ms / 10 && !check(); i++) await delay(10); };
+
+test('merged forwards are expanded (nested once) into lines, only in watched groups', async t => {
+  const qq = mockQQ(t);
+  const events = await start(t, qq, { images: false });
+  qq.push('msg', 'onRecvMsg', [groupMsg(WATCHED, '700', [{ elementType: 16, multiForwardMsgElement: {} }]), groupMsg(OTHER, '701', [{ elementType: 16, multiForwardMsgElement: {} }])]);
+  await until(() => events.filter(e => e.type === 'group_message').length === 2);
+  const [watched, other] = events.filter(e => e.type === 'group_message');
+  assert.equal(watched.text, '[合并转发]');
+  assert.deepEqual(watched.forwarded, [
+    { sender: '辅导员', time: 1764230000, text: '下周一交课设报告' },
+    { sender: '班长', time: 1764230060, text: '[合并转发]' },
+    { sender: '老师', time: 1764229000, text: '周五前填问卷[图片]' },
+  ]);
+  assert.deepEqual(qq.calls.multi, [[WATCHED, '700', '700'], [WATCHED, '700', '802']]);
+  assert.equal(other.forwarded, undefined);
+});
+
+test('photos in watched groups are downloaded; stickers, small images, own messages and other groups are not', async t => {
+  const qq = mockQQ(t);
+  const events = await start(t, qq, { forwards: false });
+  const pic = (elementId, extra = {}) => ({ elementType: 2, elementId, picElement: { fileName: `${elementId}.jpg`, fileSize: '80000', picSubType: 0, sourcePath: join(qq.dir, `missing-${elementId}.jpg`), ...extra } });
+  qq.push('msg', 'onRecvMsg', [
+    groupMsg(WATCHED, '710', [T('通知见图'), pic('e1'), pic('sticker', { picSubType: 1 }), pic('tiny', { fileSize: '900' })]),
+    groupMsg(OTHER, '711', [pic('e2')]),
+    groupMsg(WATCHED, '712', [pic('e3')], { senderUin: '10001', senderUid: 'u_self' }),
+    groupMsg(WATCHED, '713', [T('第二条')]),
+  ]);
+  await until(() => events.filter(e => e.type === 'group_message').length === 4);
+  const messages = events.filter(e => e.type === 'group_message');
+  assert.deepEqual(messages.map(m => m.msg.id), ['710', '711', '712', '713'], 'a batch is reported in order');
+  assert.deepEqual(messages[0].images, [{ path: join(qq.dir, 'e1.jpg'), name: 'e1.jpg' }]);
+  assert.equal(messages[0].text, '通知见图[图片][图片][图片]');
+  assert.deepEqual(qq.calls.download, ['e1']);
+  assert.equal(messages[1].images, undefined);
+  assert.equal(messages[2].images, undefined);
+});
+
+test('recalls in watched groups are reported once, old ones replayed by updates are not', async t => {
+  const qq = mockQQ(t);
+  const events = await start(t, qq, {});
+  const revoke = (groupId, msgId, recallTime) => groupMsg(groupId, msgId, [{ elementType: 8, grayTipElement: { revokeElement: { operatorUid: 'u_a' } } }], { recallTime: String(recallTime) });
+  const now = Math.floor(Date.now() / 1000);
+  qq.push('msg', 'onMsgInfoListUpdate', [revoke(WATCHED, '720', now), revoke(WATCHED, '721', now - 3600), revoke(OTHER, '722', now), groupMsg(WATCHED, '723', [T('edited')])]);
+  await delay(20);
+  assert.deepEqual(events.filter(e => e.type === 'group_recall'), [{ type: 'group_recall', self_id: '10001', group: { id: WATCHED }, msg: { id: '720' }, time: now }]);
+  assert.equal(events.some(e => e.type === 'group_message'), false, 'message updates are not new messages');
+});
+
+test('announcements are polled for watched groups, decoded, and the pskey never leaves QQ', async t => {
+  const now = Math.floor(Date.now() / 1000);
+  const qq = mockQQ(t, { bulletin: (groupCode, push) => {
+    // One build answers directly, another through the group listener callback.
+    if (groupCode === WATCHED) return { result: 0, feeds: [{ feedId: 'f1', uin: '20002', publishTime: String(now), msg: { text: '下周一交&#10;实验报告 &amp; 预习', pics: [{ id: 'p1' }] } }] };
+    setTimeout(() => push('group', 'onGetGroupBulletinListResult', groupCode, {}, { feeds: [{ feedId: 'f2', uin: '30003', publishTime: String(now), msg: { text: '周五开班会' } }] }), 5);
+    return { result: 0 };
+  } });
+  const events = await start(t, qq, { watch: [WATCHED, '654321'], noticePollMinutes: 60, noticeFirstDelayMs: 5, noticeGapMs: 1 });
+  await until(() => events.filter(e => e.type === 'group_notice').length === 2);
+  assert.deepEqual(events.filter(e => e.type === 'group_notice').map(e => [e.group.id, e.notice]), [
+    [WATCHED, { id: 'f1', time: now, sender_id: '20002', text: '下周一交\n实验报告 & 预习', images: 1 }],
+    ['654321', { id: 'f2', time: now, sender_id: '30003', text: '周五开班会', images: 0 }],
+  ]);
+  assert.deepEqual(qq.calls.bulletin.map(([group, pskey]) => [group, pskey]), [[WATCHED, 'SECRET-PSKEY'], ['654321', 'SECRET-PSKEY']]);
+  assert.equal(qq.calls.pskey, 1, 'the pskey is cached');
+  assert.equal(JSON.stringify(events).includes('SECRET-PSKEY'), false);
+});
+
+test('decodeEntities handles the escapes announcements use', () => {
+  assert.equal(receiveModule.decodeEntities('a&#10;b&nbsp;c &lt;d&gt; &#x4e2d;&amp;&quot;'), 'a\nb c <d> 中&"');
+});
+
+test('startNative hands the options from the bootstrap input to the receiver', async t => {
+  const { createNativeChannel } = await import('../src/ipc.mjs');
+  const { bootstrapInput } = await import('../src/qq.mjs');
+  const channel = await createNativeChannel();
+  t.after(() => { globalThis.__openqq_hook?.dispose(); return channel.close(); });
+  const qq = mockQQ(t);
+  const received = [];
+  channel.events.on('event', event => received.push(event));
+  // The fourth line of the bootstrap input is what QQ evaluates; run it against startNative directly.
+  const source = bootstrapInput({ executable: '/q', wrapper: '/w', dll: '/d', payload: '/p', pipe: channel.path, token: channel.token,
+    options: { watch: [OTHER], images: false, noticePollMinutes: 0 } }).trimEnd().split('\n')[3];
+  const wrapped = Function('require', 'globalThis', `return ${source}`)(() => sessionModule, { __openqq_exports: { NodeIQQNTWrapperSession: { create: () => qq.session } } });
+  wrapped.NodeIQQNTWrapperSession.create().init(SELF, {}, {}, {});
+  await delay(10);
+  qq.push('msg', 'onRecvMsg', [groupMsg(WATCHED, '730', [{ elementType: 16, multiForwardMsgElement: {} }]), groupMsg(OTHER, '731', [{ elementType: 16, multiForwardMsgElement: {} }])]);
+  await until(() => received.filter(e => e.type === 'group_message').length === 2);
+  assert.deepEqual(qq.calls.multi.map(call => call[0]), [OTHER, OTHER], 'only the group named in the options is expanded');
+});

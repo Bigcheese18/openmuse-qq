@@ -19,7 +19,7 @@
 
 两条路用同一套关键词规则和截止时间算法（[`src/todo-rules.mjs`](src/todo-rules.mjs)），写出的 `todos.json` 字段一样，Muse 读文件、调空间接口导入的方式一样，见 [docs/SPACE.md](docs/SPACE.md)。都不调大模型 API，不需要 Anthropic API Key；标题总结和去重是空间导入时做的。
 
-B 路另外还写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、群列表（`data/groups.json`）和运行状态（`data/status.json`），格式同样在 [docs/SPACE.md](docs/SPACE.md)。
+B 路对在收的群还多做四件事：展开合并转发（里面的通知各自变成待办）、定时拉群公告（也按关键词变成待办）、下载照片给 Muse 看图、撤回时给对应的待办标上 `recalled_at`。另外写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、图片（`data/images/`）、群列表（`data/groups.json`）和运行状态（`data/status.json`）。格式和 Muse 要配合的地方见 [docs/SPACE.md](docs/SPACE.md)。
 
 ## 部署
 
@@ -71,7 +71,12 @@ Docker 里在命令前加 `docker compose exec openmuse-qq`，例如 `docker com
 | `timezone` | `Asia/Shanghai` | 截止时间、按天分文件都按这个时区 |
 | `ignoreSelf` | `true` | 不收挂着的这个号自己发的消息 |
 | `maxAgeMinutes` | `1440` | QQ 启动或机器唤醒后会补收离线消息，早于这个时间的跳过 |
-| `keepDays` | `30` | `messages/*.jsonl` 保留天数（`todos.json` 不删） |
+| `keepDays` | `30` | `messages/*.jsonl` 和 `images/` 保留天数（`todos.json` 不删） |
+| `expandForwards` | `true` | 展开在收群的合并转发（嵌套展开一层，最多 100 条） |
+| `downloadImages` | `true` | 下载在收群的照片（表情包不下） |
+| `imageMinKB` | `20` | 小于这个大小的图片不下 |
+| `noticePollMinutes` | `30` | 多久拉一次在收群的群公告；`0` 关闭 |
+| `noticeMaxAgeDays` | `14` | 早于这么多天发布的公告不记 |
 | `batch.*`、`webhook.*` | | 可选 Webhook 推送，见 [docs/SPACE.md](docs/SPACE.md#可选-webhook) |
 
 环境变量：`OPENMUSE_GROUPS_FILE`、`OPENMUSE_QQ_ROOT`（默认 `/opt/QQ`）、`OPENMUSE_DATA_DIR`（默认 `data/`）、`OPENMUSE_VNC` / `OPENMUSE_VNC_PASSWORD`、`OPENMUSE_WEBHOOK_URL` / `_TOKEN` / `_SECRET`、`OPENMUSE_VERBOSE=1`（逐条打印收到的消息）。
@@ -83,8 +88,10 @@ B 路精简自 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：C++ 原生挂
 ## 已知限制
 
 - B 路还没在真号上跑过：挂接层和 A 路相同，但「群消息转文本」是新写的，读了 QQ 内部的几个字段（群名、群名片、@、引用原文），没对着真实消息核对过。验证方法见 [DEPLOY.md](docs/DEPLOY.md#5-主号切换验证-b-路)。
-- 只有文本：图片、语音（除非 QQ 给了语音转文字）、视频只显示 `[图片]` 等占位；合并转发不展开。
-- 撤回不会删已经写下的消息和待办。
+- B 路的转发展开、图片下载、群公告、撤回都照搬了上游的调用方式，但和整条 B 路一样还没在真号上跑过。
+- 图片只是存下来，读不读得懂靠 Muse 看图；语音只有 QQ 给了转写才有文字；视频只显示 `[视频]`。
+- 群公告靠定时拉，最多晚 `noticePollMinutes` 分钟；公告里的图片只记了张数，没有下载。
+- 撤回只给待办标 `recalled_at`，不删已经写下的消息和待办；空间里怎么处理由 Muse 决定。
 - 两条路的 `message_id` 不同：A 路是 OpenQQ 的数字编号，B 路是 `"群号:消息号"` 字符串（QQ 原始消息号超过 JS 安全整数）。见 [docs/SPACE.md](docs/SPACE.md#格式对照与要注意的地方)。
 
 ## 开发
@@ -93,7 +100,7 @@ B 路精简自 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：C++ 原生挂
 npm test
 ```
 
-会先编译原生组件，然后跑：原生启动器 + `LD_PRELOAD` 引导对模拟 QQ 宿主的挂接测试、QQ 内脚本对模拟会话的消息转换测试、IPC 端到端测试、关键词和截止时间规则、listener 的 `replay.mjs`、B 路写出的 `todos.json` 与 listener 格式一致、按天分文件、去重、`groups` / `replay` 命令、Webhook 签名。测试不会启动真实 QQ。
+会先编译原生组件，然后跑：原生启动器 + `LD_PRELOAD` 引导对模拟 QQ 宿主的挂接测试、QQ 内脚本对模拟会话的消息转换、转发展开、图片下载、群公告、撤回测试、IPC 端到端测试、关键词和截止时间规则、listener 的 `replay.mjs`、B 路写出的 `todos.json` 与 listener 格式一致、按天分文件、去重、`groups` / `replay` 命令、Webhook 签名。测试不会启动真实 QQ。
 
 ## 许可证
 

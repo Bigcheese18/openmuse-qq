@@ -14,8 +14,16 @@ export const defaults = {
   // Offline sync replays missed messages when QQ starts; older than this are skipped.
   // 24 hours covers a machine that sleeps (InstaBox) and catches up when it wakes.
   maxAgeMinutes: 1440,
-  // messages/*.jsonl older than this many days are deleted.
+  // messages/*.jsonl and images/<day>/ older than this many days are deleted.
   keepDays: 30,
+  // Extra work for watched groups only: expand merged forwards, download photos (not stickers, not under imageMinKB)
+  // for Muse to look at, and poll group announcements every noticePollMinutes (0 = off).
+  expandForwards: true,
+  downloadImages: true,
+  imageMinKB: 20,
+  noticePollMinutes: 30,
+  // Announcements published longer ago than this are not recorded (the first poll returns the latest 20).
+  noticeMaxAgeDays: 14,
   // Only used for the webhook: messages of one group are pushed together.
   batch: { idleSeconds: 90, maxWaitSeconds: 600, maxMessages: 40 },
   webhook: { url: '', token: '', secret: '' },
@@ -57,6 +65,11 @@ export function validateConfig(raw = {}, env = process.env) {
     ignoreSelf: bool(raw.ignoreSelf ?? defaults.ignoreSelf, 'ignoreSelf'),
     maxAgeMinutes: int(raw.maxAgeMinutes ?? defaults.maxAgeMinutes, 'maxAgeMinutes', 1, 7 * 24 * 60),
     keepDays: int(raw.keepDays ?? defaults.keepDays, 'keepDays', 1, 3650),
+    expandForwards: bool(raw.expandForwards ?? defaults.expandForwards, 'expandForwards'),
+    downloadImages: bool(raw.downloadImages ?? defaults.downloadImages, 'downloadImages'),
+    imageMinKB: int(raw.imageMinKB ?? defaults.imageMinKB, 'imageMinKB', 0, 100 * 1024),
+    noticePollMinutes: int(raw.noticePollMinutes ?? defaults.noticePollMinutes, 'noticePollMinutes', 0, 24 * 60),
+    noticeMaxAgeDays: int(raw.noticeMaxAgeDays ?? defaults.noticeMaxAgeDays, 'noticeMaxAgeDays', 1, 3650),
     batch: {
       idleSeconds: int(batch.idleSeconds, 'batch.idleSeconds', 5, 3600),
       maxWaitSeconds: int(batch.maxWaitSeconds, 'batch.maxWaitSeconds', 10, 24 * 3600),

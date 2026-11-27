@@ -221,3 +221,68 @@ test('CLI: groups lists the joined groups, replay rebuilds todos from saved mess
   assert.match(run('replay'), /added 0 todos, total 2/);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8')).map(todo => todo.title), ['下周交实验报告', '明天交作业']);
 });
+
+test('forwards, images, announcements and recalls end up in the files Muse reads', async t => {
+  const dir = tempDir(t);
+  const config = validateConfig({ groups: [123456] }, {});
+  const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
+  const todos = createTodoFile(join(dir, 'todos.json'));
+  const warnings = [];
+  const collector = createCollector({ config, outbox, todos, log: { ...quiet, warn: m => warnings.push(m) }, now: () => NOW });
+  const photo = join(dir, 'qq-cache.JPG');
+  writeFileSync(photo, 'jpeg bytes');
+  const sec = Math.floor(NOW / 1000);
+  // A forward whose first notice was sent the evening before: its "明天" is relative to that.
+  const forward = message('[合并转发]', { forwarded: [
+    { sender: '辅导员', time: Math.floor(Date.parse('2026-11-27T20:00:00+08:00') / 1000), text: '明天交实验报告' },
+    { sender: '班长', time: 0, text: '收到' },
+    { sender: '老师', time: sec - 120, text: '周五前填问卷' },
+  ] });
+  const pictured = message('通知见图[图片][图片]', { images: [{ path: photo, name: 'a.jpg' }, { path: join(dir, 'gone.jpg'), name: 'b.jpg' }] });
+  collector.handle(forward);
+  collector.handle(pictured);
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '25电气2模电群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '25电气2模电群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '' }, notice: { id: 'old', time: sec - 20 * 86400, sender_id: '', text: '旧公告：提交材料', images: 0 } });
+  collector.handle({ type: 'group_notice', group: { id: '999999', name: '' }, notice: { id: 'x', time: sec, sender_id: '', text: '别的群：作业', images: 0 } });
+  collector.handle({ type: 'group_recall', group: { id: '123456' }, msg: { id: forward.msg.id }, time: sec });
+  await collector.close();
+
+  const saved = lines(join(dir, 'messages', '2026-11-28.jsonl'));
+  assert.deepEqual(saved.map(r => r.kind ?? 'message'), ['message', 'message', 'recall']);
+  // The announcement was published at 23:30 the day before, so it is in that day's file.
+  const [notice] = lines(join(dir, 'messages', '2026-11-27.jsonl'));
+  assert.deepEqual(saved[0].forwarded, [
+    { sender: '辅导员', time: '2026-11-27T20:00:00+08:00', text: '明天交实验报告' },
+    { sender: '班长', time: null, text: '收到' },
+    { sender: '老师', time: '2026-11-28T00:28:00+08:00', text: '周五前填问卷' },
+  ]);
+  assert.deepEqual(saved[1].images, [`images/2026-11-28/123456_${pictured.msg.id}_1.jpg`]);
+  assert.equal(readFileSync(join(dir, saved[1].images[0]), 'utf8'), 'jpeg bytes');
+  assert.match(warnings[0], /图片没能保存/);
+  assert.deepEqual(notice, { kind: 'notice', id: '123456:notice:f1', time: '2026-11-27T23:30:00+08:00', group: { id: '123456', name: '25电气2模电群' },
+    sender: { id: '20002', name: '群公告' }, text: '下周一交实验报告', imageCount: 1 });
+  assert.deepEqual(saved[2], { kind: 'recall', id: `123456:${forward.msg.id}`, time: '2026-11-28T00:30:00+08:00', group: { id: '123456', name: '25电气2模电群' } });
+
+  const written = JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'));
+  assert.deepEqual(written.map(todo => [todo.message_id, todo.sender, todo.due, todo.recalled_at ?? null]), [
+    [`123456:${forward.msg.id}#1`, '辅导员', '2026-11-28', '2026-11-27T16:30:00.000Z'],
+    [`123456:${forward.msg.id}#3`, '老师', null, '2026-11-27T16:30:00.000Z'],
+    ['123456:notice:f1', '群公告', '2026-12-04', null],
+  ]);
+
+  // replay over the same files rebuilds the same todos, recalls included.
+  rmSync(join(dir, 'todos.json'));
+  execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'replay', '--data', dir, '--config', join(dir, 'none.json')],
+    { env: { ...process.env, OPENMUSE_GROUPS_FILE: '' } });
+  const pairs = list => list.map(todo => [todo.message_id, todo.recalled_at ?? null]).sort((a, b) => a[0].localeCompare(b[0]));
+  assert.deepEqual(pairs(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'))), pairs(written));
+});
+
+test('prune also removes old image folders', t => {
+  const dir = tempDir(t);
+  const outbox = createOutbox(dir, { timeZone: 'Asia/Shanghai', keepDays: 30, now: () => NOW });
+  for (const day of ['2026-10-01', '2026-11-27']) { mkdirSync(join(dir, 'images', day), { recursive: true }); writeFileSync(join(dir, 'images', day, 'a.jpg'), 'x'); }
+  assert.deepEqual(outbox.prune(), ['images/2026-10-01']);
+  assert.deepEqual(readdirSync(join(dir, 'images')), ['2026-11-27']);
+});

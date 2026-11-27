@@ -1,11 +1,13 @@
 // What Muse reads, all under the data directory:
-//   messages/YYYY-MM-DD.jsonl  one group message per line, appended as it arrives (date in the configured time zone)
+//   messages/YYYY-MM-DD.jsonl  one group message per line, appended as it arrives (date in the configured time zone);
+//                              announcements ("kind": "notice") and recalls ("kind": "recall") are lines too
+//   images/YYYY-MM-DD/         photos from watched groups, named <group>_<message>_<n>, for Muse to look at
 //   groups.json                every group seen, watched or not, with its message count and last activity
 //   status.json                whether QQ is online, which account, when the last message came in
 //   state.json                 internal: ids of messages already written, so a restart never writes one twice
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 
 const SEEN_LIMIT = 50000;
 
@@ -53,13 +55,27 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
     append(record, ms) {
       appendFileSync(join(messagesDir, `${dayInZone(ms, timeZone)}.jsonl`), JSON.stringify(record) + '\n');
     },
-    // Deletes day files older than keepDays (by the date in their name).
+    // Copies a file QQ downloaded into images/<day>/ and returns its path relative to the data directory.
+    copyImage(source, ms, baseName) {
+      const day = dayInZone(ms, timeZone);
+      const ext = (extname(source) || '.jpg').toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 6) || '.jpg';
+      const relative = `images/${day}/${baseName}${ext}`;
+      mkdirSync(join(dir, 'images', day), { recursive: true });
+      copyFileSync(source, join(dir, relative), constants.COPYFILE_FICLONE);
+      return relative;
+    },
+    // Deletes day files and image folders older than keepDays (by the date in their name).
     prune() {
       const cutoff = dayInZone(now() - keepDays * 86400000, timeZone);
       const removed = [];
       for (const name of readdirSync(messagesDir)) {
         const day = name.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/)?.[1];
         if (day && day < cutoff) { rmSync(join(messagesDir, name), { force: true }); removed.push(name); }
+      }
+      let imageDays = [];
+      try { imageDays = readdirSync(join(dir, 'images')); } catch { /* none yet */ }
+      for (const name of imageDays) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(name) && name < cutoff) { rmSync(join(dir, 'images', name), { recursive: true, force: true }); removed.push(`images/${name}`); }
       }
       return removed;
     },

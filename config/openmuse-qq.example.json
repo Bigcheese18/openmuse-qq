@@ -6,6 +6,11 @@
   "ignoreSelf": true,
   "maxAgeMinutes": 1440,
   "keepDays": 30,
+  "expandForwards": true,
+  "downloadImages": true,
+  "imageMinKB": 20,
+  "noticePollMinutes": 30,
+  "noticeMaxAgeDays": 14,
   "batch": {
     "idleSeconds": 90,
     "maxWaitSeconds": 600,

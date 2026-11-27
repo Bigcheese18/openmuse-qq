@@ -7,7 +7,8 @@
 const { createReceiver } = require('./receive.cjs');
 
 // Only the client-created session is observed; login tickets never leave QQ.
-function createSessionHook(report) {
+// `options` (watched groups, image/forward/announcement settings) go to the receiver; see receive.cjs DEFAULTS.
+function createSessionHook(report, options = {}) {
   const restorers = [];
   const observed = new WeakSet();
   const generations = new WeakMap();
@@ -37,6 +38,7 @@ function createSessionHook(report) {
   function detach(session) {
     const previous = attached.get(session);
     if (!previous) return;
+    previous.receive?.dispose?.();
     for (const { service, id, remove } of previous.registrations) {
       try { service[remove](id); } catch (error) { emit({ type: 'hook_error', stage: 'remove_listener', error: error.message }); }
     }
@@ -51,7 +53,8 @@ function createSessionHook(report) {
       const attachment = { registrations };
       attached.set(session, attachment);
       const current = () => active && attached.get(session) === attachment;
-      const receive = createReceiver(session, self, emit, current);
+      const receive = createReceiver(session, self, emit, current, options);
+      attachment.receive = receive;
       for (const [source, getter, add, remove] of [
         ['msg', 'getMsgService', 'addKernelMsgListener', 'removeKernelMsgListener'],
         // Group pushes only feed the group-name and UID → QQ-number caches.
@@ -184,7 +187,7 @@ function startNative(config, wrapper) {
     }
     socket.write(frame);
   }
-  const hook = createSessionHook(write);
+  const hook = createSessionHook(write, config.options ?? {});
   const connection = {
     dispose() {
       if (disposed) return;

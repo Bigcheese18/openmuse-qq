@@ -11,9 +11,8 @@ import { bootstrapInput, detectQQRoot, inspectQQ, isQQProcessRunning, probeNativ
 import { createNativeChannel } from './ipc.mjs';
 import { createOutbox, dayInZone } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
-import { createCollector, todoForRecord } from './collector.mjs';
+import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
-import { isNotice } from './todo-rules.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -75,7 +74,9 @@ async function start(config) {
   channel.events.on('event', event => {
     switch (event.type) {
       case 'group_message':
-      case 'group_list': collector.handle(event); break;
+      case 'group_list':
+      case 'group_notice':
+      case 'group_recall': collector.handle(event); break;
       case 'session_ready':
         collector.setState('online', { qq: String(event.self_id) });
         log.info(`QQ ${event.self_id} 已登录，开始保存${config.groups.length ? ` ${config.groups.length} 个群` : '所有群'}的消息到 ${join(dataDir, 'messages')}`);
@@ -99,7 +100,10 @@ async function start(config) {
   driver.once('exit', code => { if (code !== 0) finish({ code: 1, reason: `原生引导器退出（${code}），看上面的 native 日志` }); });
   driver.stdin.on('error', () => {});
   driver.stdin.write(bootstrapInput({ executable: qq.executable, wrapper: resolveLinuxWrapper(qq), dll: native.dll,
-    payload: join(projectDir, 'native', 'session.cjs'), pipe: channel.path, token: channel.token }));
+    payload: join(projectDir, 'native', 'session.cjs'), pipe: channel.path, token: channel.token,
+    // What the in-QQ receiver fetches, and for which groups (empty list = all).
+    options: { watch: config.groups, forwards: config.expandForwards, images: config.downloadImages, imageMinBytes: config.imageMinKB * 1024,
+      noticePollMinutes: config.noticePollMinutes } }));
   // QQ inherits the launcher's stdio: keep all of it in data/qq.log, show only the bootstrap stages.
   for (const stream of [driver.stdout, driver.stderr]) {
     stream.on('data', chunk => { if (!qqLog.writableEnded) qqLog.write(chunk); });
@@ -146,15 +150,19 @@ function replay(config, days) {
   const files = existsSync(dir) ? readdirSync(dir).filter(name => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) && name >= since).sort() : [];
   const todos = createTodoFile(join(dataDir, 'todos.json'));
   let scanned = 0, added = 0;
+  const recalls = [];
   for (const name of files) {
     for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
       if (!line.trim()) continue;
       let record;
       try { record = JSON.parse(line); } catch { continue; }
+      if (record.kind === 'recall') { recalls.push(record); continue; }
       scanned++;
-      if (isNotice(record.text ?? '') && todos.add(todoForRecord(record, config))) added++;
+      for (const todo of todosForRecord(record, config)) if (todos.add(todo)) added++;
     }
   }
+  // Recalls come after the message they undo, so apply them once everything is in.
+  for (const recall of recalls) todos.markRecalled(recall.id, new Date(Date.parse(recall.time)).toISOString());
   console.log(`scanned ${scanned} group messages in ${files.length} files, added ${added} todos, total ${todos.count}`);
 }
 

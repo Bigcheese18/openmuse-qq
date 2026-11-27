@@ -1,12 +1,25 @@
 'use strict';
 
 // Runs inside the QQ process. Turns QQ NT group messages into small plain-text events.
-// The UID → QQ-number lookup order is taken from OpenQQ's native/events.cjs (AGPL-3.0-or-later);
-// everything else (private chats, notices, media download, forwards, actions) is intentionally gone.
+// Ported from OpenQQ's native/events.cjs and native/extended.cjs (AGPL-3.0-or-later): the UID → QQ-number lookup order,
+// merged-forward fetching (getMultiMsg), rich-media download (downloadRichMedia + onRichMediaDownloadComplete),
+// recall detection, and the announcement fetch (getGroupBulletinList with a qun.qq.com pskey).
+// The network work (forwards, images, announcements) is only done for watched groups. Login tickets and the pskey
+// never leave this process.
+
+const fs = require('node:fs');
 
 const MAX_TEXT = 4000;
+const FORWARD_DEPTH = 2;
+const FORWARD_LIMIT = 100;
+const FORWARD_ITEM_TEXT = 1000;
+const DEFAULTS = {
+  watch: [], images: true, imageMinBytes: 20 * 1024, forwards: true, noticePollMinutes: 30,
+  noticeFirstDelayMs: 20000, noticeGapMs: 2000, mediaTimeoutMs: 15000, lookupTimeoutMs: 5000,
+};
 const validUin = value => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const str = value => (typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value));
+const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 // One QQ NT message element → its text form. Unknown elements become '' so a message is never dropped for them.
 function elementText(element, self, flags) {
@@ -48,11 +61,52 @@ function elementText(element, self, flags) {
   }
 }
 
-function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 } = {}) {
+// Announcement text comes HTML-escaped (&#10; for line breaks and the like).
+function decodeEntities(text) {
+  return str(text)
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/\r\n?/g, '\n').trim();
+}
+
+async function existingFile(filePath) {
+  if (typeof filePath !== 'string' || !filePath) return undefined;
+  try {
+    const info = await fs.promises.stat(filePath);
+    return info.isFile() && info.size > 0 ? filePath : undefined;
+  } catch { return undefined; }
+}
+
+function outcome(result, what) {
+  if (result === undefined || result === null || typeof result !== 'object') return result;
+  const code = typeof result.errCode === 'number' ? result.errCode : typeof result.result === 'number' ? result.result : typeof result.retCode === 'number' ? result.retCode : 0;
+  if (code !== 0) throw new Error(`QQ 拒绝${what}：${result.errMsg || result.retMsg || code}`);
+  return result;
+}
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+function createReceiver(session, self, emit, current, options = {}) {
+  const opts = { ...DEFAULTS, ...options };
+  const watched = new Set((Array.isArray(opts.watch) ? opts.watch : []).map(String));
+  const isWatched = groupId => !watched.size || watched.has(groupId);
+  const started = nowSeconds();
   const uins = new Map();
   const groupNames = new Map();
   const joined = new Map();
   let syncing = false;
+  const timers = new Set();
+  const later = (fn, ms) => {
+    const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
+    timer.unref?.();
+    timers.add(timer);
+  };
 
   const remember = (uid, uin) => {
     if (typeof uid !== 'string' || !uid || !validUin(uin)) return;
@@ -70,7 +124,7 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
       async () => (await session.getGroupService().getUinByUids([uid]))?.uins?.get(uid),
     ];
     let timer;
-    const timeout = new Promise(resolve => { timer = setTimeout(resolve, lookupTimeoutMs); });
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, opts.lookupTimeoutMs); });
     try {
       return await Promise.race([timeout, (async () => {
         for (const step of steps) {
@@ -90,15 +144,101 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
     if (!inflight.has(uid)) inflight.set(uid, lookup(uid).finally(() => inflight.delete(uid)));
     return (await inflight.get(uid)) ?? '';
   }
+  const report = (stage, error) => { if (current()) emit({ type: 'event_error', stage, error: error.message }); };
 
-  async function message(input) {
+  // Images: QQ reports a finished download on the message listener (onRichMediaDownloadComplete).
+  const downloadWaiters = new Map();
+  function resolveDownloadNotify(notify) {
+    if (!notify || typeof notify !== 'object') return;
+    const waiters = downloadWaiters.get(`${notify.msgId ?? ''}:${notify.msgElementId ?? ''}`);
+    if (!waiters?.size) return;
+    // Thumbnail receipts are ignored while waiting for the original (thumbSize = 0).
+    if (notify.thumbSize !== undefined && Number(notify.thumbSize) !== 0) return;
+    const code = notify.fileErrCode === undefined || notify.fileErrCode === null ? '' : String(notify.fileErrCode);
+    const message = typeof notify.fileErrMsg === 'string' ? notify.fileErrMsg.trim() : '';
+    if ((code !== '' && code !== '0') || (code === '' && message !== '')) {
+      for (const waiter of [...waiters]) waiter.reject(new Error(message || `QQ 图片下载失败（${code}）`));
+      return;
+    }
+    // A progress receipt has no file yet; the later receipt, or the timeout, decides.
+    existingFile(notify.filePath).then(ready => { if (ready) for (const waiter of [...waiters]) waiter.resolve(ready); });
+  }
+  let downloading = 0;
+  const queue = [];
+  async function downloadImage(peer, msgId, element) {
+    if (downloading >= 2) await new Promise(resolve => queue.push(resolve));
+    downloading++;
+    try { return await downloadOne(peer, msgId, element); }
+    finally { downloading--; queue.shift()?.(); }
+  }
+  async function downloadOne(peer, msgId, element) {
+    const pic = element.picElement ?? {};
+    // Stickers (sub type 1) and small images are not notices.
+    if (Number(pic.picSubType ?? 0) !== 0) return undefined;
+    const size = Number(pic.fileSize ?? 0);
+    if (size && size < opts.imageMinBytes) return undefined;
+    const ready = await existingFile(pic.sourcePath);
+    if (ready) return ready;
+    const service = session.getMsgService?.();
+    if (typeof service?.downloadRichMedia !== 'function' || !element.elementId) return undefined;
+    const key = `${msgId}:${element.elementId}`;
+    let waiter;
+    const done = new Promise((resolve, reject) => {
+      waiter = { resolve, reject };
+      if (!downloadWaiters.has(key)) downloadWaiters.set(key, new Set());
+      downloadWaiters.get(key).add(waiter);
+    });
+    try {
+      const result = await service.downloadRichMedia({ fileModelId: '0', downSourceType: 0, triggerType: 1, msgId, chatType: peer.chatType,
+        peerUid: peer.peerUid, elementId: str(element.elementId), thumbSize: 0, filePath: '', downloadType: 1 });
+      if (result?.result !== undefined && result.result !== 0) throw new Error(result.errMsg || `QQ 拒绝下载图片（${result.result}）`);
+      const already = await existingFile(pic.sourcePath);
+      if (already) return already;
+      const notified = await withTimeout(done, opts.mediaTimeoutMs, '图片下载超时');
+      return (await existingFile(notified)) || (await existingFile(pic.sourcePath));
+    } finally {
+      const set = downloadWaiters.get(key);
+      set?.delete(waiter);
+      if (!set?.size) downloadWaiters.delete(key);
+    }
+  }
+
+  // Merged forwards: getMultiMsg(peer, rootMsgId, parentMsgId), where root is the message in the chat and parent the one
+  // that directly carries the (possibly nested) forward. The result is flattened into lines.
+  async function forwardLines(peer, root, parent, depth, budget) {
+    const result = outcome(await withTimeout(session.getMsgService().getMultiMsg({ chatType: peer.chatType, peerUid: peer.peerUid, guildId: '' }, root, parent),
+      8000, '合并转发内容获取超时'), '获取合并转发');
+    if (!Array.isArray(result?.msgList)) throw new Error('合并转发内容结构未适配');
+    const lines = [];
+    for (const item of result.msgList) {
+      if (!current() || budget.left-- <= 0) break;
+      const elements = Array.isArray(item.elements) ? item.elements : [];
+      const text = elements.map(element => elementText(element, self, {})).join('').trim().slice(0, FORWARD_ITEM_TEXT);
+      const sender = str(item.sendMemberName) || str(item.sendNickName) || (validUin(item.senderUin) ? str(item.senderUin) : '');
+      if (text) lines.push({ sender, time: Number(item.msgTime) || 0, text });
+      if (depth + 1 < FORWARD_DEPTH && elements.some(element => element?.elementType === 16) && /^\d+$/.test(str(item.msgId))) {
+        lines.push(...await forwardLines(peer, root, str(item.msgId), depth + 1, budget));
+      }
+    }
+    return lines;
+  }
+
+  async function message(input, update) {
     if (input?.chatType !== 2 || !Array.isArray(input.elements) || !input.elements.length) return;
-    // Read before any await: the sync-end callback can arrive while the sender lookup is pending.
+    // Read before any await: the sync-end callback can arrive while a lookup is pending.
     const duringSync = syncing;
-    // Gray tips are system lines (recalls, joins, pokes, bans): never someone's words.
-    if (input.elements.some(element => element?.elementType === 8)) return;
     const groupId = str(input.peerUin && input.peerUin !== '0' ? input.peerUin : input.peerUid);
     if (!validUin(groupId) || !/^\d+$/.test(str(input.msgId))) return;
+    const gray = input.elements.find(element => element?.elementType === 8)?.grayTipElement;
+    if (gray?.revokeElement) {
+      const raw = Number(input.recallTime);
+      const time = raw > 0 ? Math.floor(raw / (raw > 1e11 ? 1000 : 1)) : Number(input.msgTime) || nowSeconds();
+      // Message updates also replay old recalls; only report the ones that happen while we run.
+      if (update && (!(raw > 0) || time < started - 5)) return undefined;
+      return isWatched(groupId) ? { type: 'group_recall', self_id: self.uin, group: { id: groupId }, msg: { id: str(input.msgId) }, time } : undefined;
+    }
+    // Other gray tips are system lines (joins, pokes, bans); updates are edits of messages already seen.
+    if (gray || update) return;
     const flags = { atMe: false, atAll: false };
     let text = input.elements.map(element => elementText(element, self, flags)).join('').trim();
     if (!text) return;
@@ -106,18 +246,85 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
     const uin = await senderUin(input);
     if (!current()) return;
     if (input.peerName) groupNames.set(groupId, str(input.peerName));
-    emit({
+    const fromSelf = uin !== '' && uin === self.uin;
+    const peer = { chatType: 2, peerUid: str(input.peerUid || groupId) };
+    const msgId = str(input.msgId);
+    let forwarded;
+    let images;
+    if (isWatched(groupId)) {
+      if (opts.forwards) for (const element of input.elements.filter(item => item?.elementType === 16)) {
+        try { forwarded = [...(forwarded ?? []), ...await forwardLines(peer, msgId, msgId, 0, { left: FORWARD_LIMIT })]; }
+        catch (error) { report('msg/forward', error); }
+      }
+      if (opts.images && !fromSelf) for (const element of input.elements.filter(item => item?.elementType === 2)) {
+        try {
+          const path = await downloadImage(peer, msgId, element);
+          if (path) images = [...(images ?? []), { path, name: str(element.picElement?.fileName) }];
+        } catch (error) { report('msg/image', error); }
+      }
+      if (!current()) return;
+    }
+    return {
       type: 'group_message',
       self_id: self.uin,
       group: { id: groupId, name: str(input.peerName) || groupNames.get(groupId) || '' },
       sender: { id: uin, uid: str(input.senderUid), name: str(input.sendMemberName) || str(input.sendNickName) || uin || '未知成员' },
-      msg: { id: str(input.msgId), seq: str(input.msgSeq), time: Number(input.msgTime) || Math.floor(Date.now() / 1000) },
+      msg: { id: msgId, seq: str(input.msgSeq), time: Number(input.msgTime) || nowSeconds() },
       text,
       at_me: flags.atMe,
       at_all: flags.atAll,
-      from_self: uin !== '' && uin === self.uin,
+      from_self: fromSelf,
       syncing: duringSync,
+      ...(forwarded?.length ? { forwarded } : {}),
+      ...(images?.length ? { images } : {}),
+    };
+  }
+
+  // Announcements are not pushed by QQ: poll the watched groups (all joined groups when watching everything).
+  const bulletinWaiters = new Map();
+  let pskey = { value: '', at: 0 };
+  async function qunPskey() {
+    if (pskey.value && Date.now() - pskey.at < 3600000) return pskey.value;
+    const tipOff = session.getTipOffService?.();
+    if (typeof tipOff?.getPskey !== 'function') return '';
+    const map = outcome(await tipOff.getPskey(['qun.qq.com'], true), '获取 pskey')?.domainPskeyMap;
+    const value = str(map instanceof Map ? map.get('qun.qq.com') : map?.['qun.qq.com']);
+    pskey = { value, at: Date.now() };
+    return value;
+  }
+  async function fetchNotices(groupId) {
+    const service = session.getGroupService?.();
+    if (typeof service?.getGroupBulletinList !== 'function') throw new Error('当前 QQ 版本不支持获取群公告');
+    let key = '';
+    try { key = await qunPskey(); } catch { /* try without */ }
+    const pushed = new Promise(resolve => {
+      bulletinWaiters.set(groupId, resolve);
+      later(() => { if (bulletinWaiters.get(groupId) === resolve) { bulletinWaiters.delete(groupId); resolve(null); } }, 8000);
     });
+    const direct = outcome(await service.getGroupBulletinList(groupId, key, '', { startIndex: -1, num: 20, needInstructionsForJoinGroup: 1, needPublisherInfo: 1 }), '获取群公告');
+    const data = Array.isArray(direct?.feeds) ? direct : await pushed;
+    bulletinWaiters.delete(groupId);
+    return Array.isArray(data?.feeds) ? data.feeds : [];
+  }
+  async function pollNotices() {
+    const targets = watched.size ? [...watched] : [...joined.keys()];
+    for (const groupId of targets) {
+      if (!current()) return;
+      try {
+        for (const feed of await fetchNotices(groupId)) {
+          const text = decodeEntities(feed?.msg?.text).slice(0, MAX_TEXT);
+          if (!feed?.feedId || !text) continue;
+          emit({ type: 'group_notice', self_id: self.uin, group: { id: groupId, name: groupNames.get(groupId) || '' },
+            notice: { id: str(feed.feedId), time: Number(feed.publishTime) || 0, sender_id: validUin(feed.uin) ? str(feed.uin) : '', text,
+              images: Array.isArray(feed.msg?.pics) ? feed.msg.pics.length : 0 } });
+        }
+      } catch (error) { report(`group/notice ${groupId}`, error); }
+      await new Promise(resolve => later(resolve, opts.noticeGapMs));
+    }
+  }
+  if (opts.noticePollMinutes > 0) {
+    const loop = () => pollNotices().finally(() => { if (current()) later(loop, opts.noticePollMinutes * 60000); });
+    later(loop, opts.noticeFirstDelayMs);
   }
 
   async function receive(source, name, args) {
@@ -125,11 +332,14 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
       if (name === 'onNtMsgSyncStart' || name === 'onNtMsgSyncEnd') {
         syncing = name === 'onNtMsgSyncStart';
         emit({ type: 'sync_state', syncing });
-      } else if (name === 'onRecvMsg' && Array.isArray(args[0])) {
-        // One bad record must not hide the rest of the batch.
-        await Promise.all(args[0].map(input => message(input).catch(error => {
-          if (current()) emit({ type: 'event_error', stage: 'msg/onRecvMsg', error: error.message });
-        })));
+      } else if ((name === 'onRecvMsg' || name === 'onMsgInfoListUpdate') && Array.isArray(args[0])) {
+        // Records are prepared in parallel (an image download must not hold up the rest) but reported in order;
+        // one bad record must not hide the rest of the batch.
+        const events = await Promise.all(args[0].map(input => message(input, name === 'onMsgInfoListUpdate')
+          .catch(error => { report(`msg/${name}`, error); return undefined; })));
+        for (const event of events) if (event && current()) emit(event);
+      } else if (name === 'onRichMediaDownloadComplete') {
+        resolveDownloadNotify(args[0]);
       } else if (name === 'onKickedOffLine') {
         emit({ type: 'offline', self_id: self.uin, reason: str(args[0]?.tipsDesc) });
       }
@@ -147,6 +357,9 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
           joined.set(id, { id, name: str(item.groupName) || groupNames.get(id) || '', memberCount: Number.isSafeInteger(count) && count > 0 ? count : null });
         }
         emit({ type: 'group_list', groups: [...joined.values()] });
+      } else if (name === 'onGetGroupBulletinListResult') {
+        const resolve = bulletinWaiters.get(str(args[0]));
+        if (resolve) { bulletinWaiters.delete(str(args[0])); resolve(args[2]); }
       } else if (name === 'onMemberListChange' && args[0]?.infos instanceof Map) {
         for (const [uid, info] of args[0].infos) remember(uid, info?.uin);
       } else if (name === 'onMemberInfoChange' && args[2] instanceof Map) {
@@ -154,7 +367,8 @@ function createReceiver(session, self, emit, current, { lookupTimeoutMs = 5000 }
       }
     }
   }
+  receive.dispose = () => { for (const timer of timers) clearTimeout(timer); timers.clear(); };
   return receive;
 }
 
-module.exports = { createReceiver, elementText };
+module.exports = { createReceiver, elementText, decodeEntities };

@@ -13,6 +13,11 @@ export function createTodoFile(path) {
     if (error.code !== 'ENOENT') throw new Error(`${path} 无法读取：${error.message}`);
   }
   const ids = new Set(todos.map(todo => String(todo.message_id)));
+  const save = () => {
+    const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+    try { writeFileSync(temp, JSON.stringify(todos, null, 2)); renameSync(temp, path); }
+    finally { rmSync(temp, { force: true }); }
+  };
   return {
     path,
     get count() { return todos.length; },
@@ -22,10 +27,20 @@ export function createTodoFile(path) {
       if (ids.has(String(todo.message_id))) return false;
       ids.add(String(todo.message_id));
       todos.push(todo);
-      const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
-      try { writeFileSync(temp, JSON.stringify(todos, null, 2)); renameSync(temp, path); }
-      finally { rmSync(temp, { force: true }); }
+      save();
       return true;
+    },
+    // The message was recalled: its todo, and the todos from a merged forward it carried ("<id>#<n>"), get recalled_at.
+    // Returns how many were marked. Muse decides what that means in the space.
+    markRecalled(messageId, at) {
+      const id = String(messageId);
+      let marked = 0;
+      for (const todo of todos) {
+        const own = String(todo.message_id);
+        if ((own === id || own.startsWith(`${id}#`)) && !todo.recalled_at) { todo.recalled_at = at; marked++; }
+      }
+      if (marked) save();
+      return marked;
     },
   };
 }
