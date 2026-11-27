@@ -19,7 +19,7 @@ const tempDir = t => { const dir = mkdtempSync(join(tmpdir(), 'omq-test-')); t.a
 const lines = path => readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 let seq = 0;
 const message = (text, extra = {}) => ({
-  type: 'group_message', self_id: '10001', group: { id: '123456', name: '25电气2模电群' }, sender: { id: '20002', uid: 'u_a', name: '张三' },
+  type: 'group_message', self_id: '10001', group: { id: '123456', name: '模电课程群' }, sender: { id: '20002', uid: 'u_a', name: '张三' },
   msg: { id: String(++seq), seq: '1', time: Math.floor(NOW / 1000) - 60 }, text, at_me: false, at_all: false, from_self: false, syncing: false, ...extra,
 });
 
@@ -98,13 +98,13 @@ test('collector: saves watched group messages for Muse and skips own, old and re
 
   const saved = lines(join(dir, 'messages', '2026-11-28.jsonl'));
   assert.deepEqual(saved, [
-    { id: `123456:${first.msg.id}`, time: '2026-11-28T00:29:00+08:00', group: { id: '123456', name: '25电气2模电群' },
+    { id: `123456:${first.msg.id}`, time: '2026-11-28T00:29:00+08:00', group: { id: '123456', name: '模电课程群' },
       sender: { id: '20002', name: '张三' }, text: '@全体成员 第3次作业已发布，截止12月7日23点59分。', atMe: false, atAll: true },
-    { id: `123456:${seq}`, time: '2026-11-28T00:29:00+08:00', group: { id: '123456', name: '25电气2模电群' },
+    { id: `123456:${seq}`, time: '2026-11-28T00:29:00+08:00', group: { id: '123456', name: '模电课程群' },
       sender: { id: '30003', name: '李四' }, text: '收到', atMe: false, atAll: false },
   ]);
   const groups = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')).groups;
-  assert.deepEqual(groups.map(g => [g.id, g.name, g.watched]).sort(), [['123456', '25电气2模电群', true], ['999999', '游戏群', false]]);
+  assert.deepEqual(groups.map(g => [g.id, g.name, g.watched]).sort(), [['123456', '模电课程群', true], ['999999', '游戏群', false]]);
   const status = JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8'));
   assert.equal(status.state, 'stopped');
   assert.equal(status.qq, '10001');
@@ -167,7 +167,7 @@ test('webhook: bearer token, HMAC signature, retry on 5xx, no retry on 4xx', asy
   assert.equal(createWebhook({ url: '' }), null);
 });
 
-test('config: groupsFile reads the listener groups.json as is; its names win in todos', t => {
+test('config: groupsFile reads a separate group list; its names win in todos', t => {
   const dir = tempDir(t);
   writeFileSync(join(dir, 'groups.json'), JSON.stringify([{ id: 123456789, name: '模电群' }, { id: 987654321 }]));
   writeFileSync(join(dir, 'openmuse-qq.json'), JSON.stringify({ groupsFile: 'groups.json', groups: [111111] }));
@@ -180,7 +180,7 @@ test('config: groupsFile reads the listener groups.json as is; its names win in 
   assert.throws(() => loadConfig(join(dir, 'missing.json'), { OPENMUSE_GROUPS_FILE: join(dir, 'bad.json') }), /必须是数组/);
 });
 
-test('collector: notices become todos.json records in the listener format, once per message', async t => {
+test('collector: notices become todos.json records, once per message', async t => {
   const dir = tempDir(t);
   const config = validateConfig({ groups: [{ id: 123456, name: '模电群（白名单里的名字）' }] }, {});
   const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
@@ -190,7 +190,7 @@ test('collector: notices become todos.json records in the listener format, once 
   collector.handle(notice);
   collector.handle(message('收到'));
   collector.handle(message('明天交作业，扩列加我有利润'));
-  collector.handle({ type: 'group_list', groups: [{ id: '123456', name: '25电气2模电群', memberCount: 120 }, { id: '999999', name: '游戏群', memberCount: 50 }] });
+  collector.handle({ type: 'group_list', groups: [{ id: '123456', name: '模电课程群', memberCount: 120 }, { id: '999999', name: '游戏群', memberCount: 50 }] });
   await collector.close();
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8')), [{
     message_id: `123456:${notice.msg.id}`, title: '@全体成员 第3次作业已发布，截止12月7日23点59分。', group_id: 123456,
@@ -199,7 +199,7 @@ test('collector: notices become todos.json records in the listener format, once 
   assert.equal(JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8')).todosSinceStart, 1);
   const groups = JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')).groups;
   assert.deepEqual(groups.map(g => [g.id, g.name, g.memberCount, g.watched, g.messages]),
-    [['123456', '25电气2模电群', 120, true, 3], ['999999', '游戏群', 50, false, 0]]);
+    [['123456', '模电课程群', 120, true, 3], ['999999', '游戏群', 50, false, 0]]);
   // A second file object (a restart) does not add the same message again.
   assert.equal(createTodoFile(join(dir, 'todos.json')).add({ message_id: `123456:${notice.msg.id}` }), false);
 });
@@ -241,8 +241,8 @@ test('forwards, images, announcements and recalls end up in the files Muse reads
   const pictured = message('通知见图[图片][图片]', { images: [{ path: photo, name: 'a.jpg' }, { path: join(dir, 'gone.jpg'), name: 'b.jpg' }] });
   collector.handle(forward);
   collector.handle(pictured);
-  collector.handle({ type: 'group_notice', group: { id: '123456', name: '25电气2模电群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
-  collector.handle({ type: 'group_notice', group: { id: '123456', name: '25电气2模电群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '模电课程群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '模电课程群' }, notice: { id: 'f1', time: sec - 3600, sender_id: '20002', text: '下周一交实验报告', images: 1 } });
   collector.handle({ type: 'group_notice', group: { id: '123456', name: '' }, notice: { id: 'old', time: sec - 20 * 86400, sender_id: '', text: '旧公告：提交材料', images: 0 } });
   collector.handle({ type: 'group_notice', group: { id: '999999', name: '' }, notice: { id: 'x', time: sec, sender_id: '', text: '别的群：作业', images: 0 } });
   collector.handle({ type: 'group_recall', group: { id: '123456' }, msg: { id: forward.msg.id }, time: sec });
@@ -260,9 +260,9 @@ test('forwards, images, announcements and recalls end up in the files Muse reads
   assert.deepEqual(saved[1].images, [`images/2026-11-28/123456_${pictured.msg.id}_1.jpg`]);
   assert.equal(readFileSync(join(dir, saved[1].images[0]), 'utf8'), 'jpeg bytes');
   assert.match(warnings[0], /图片没能保存/);
-  assert.deepEqual(notice, { kind: 'notice', id: '123456:notice:f1', time: '2026-11-27T23:30:00+08:00', group: { id: '123456', name: '25电气2模电群' },
+  assert.deepEqual(notice, { kind: 'notice', id: '123456:notice:f1', time: '2026-11-27T23:30:00+08:00', group: { id: '123456', name: '模电课程群' },
     sender: { id: '20002', name: '群公告' }, text: '下周一交实验报告', imageCount: 1 });
-  assert.deepEqual(saved[2], { kind: 'recall', id: `123456:${forward.msg.id}`, time: '2026-11-28T00:30:00+08:00', group: { id: '123456', name: '25电气2模电群' } });
+  assert.deepEqual(saved[2], { kind: 'recall', id: `123456:${forward.msg.id}`, time: '2026-11-28T00:30:00+08:00', group: { id: '123456', name: '模电课程群' } });
 
   const written = JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'));
   assert.deepEqual(written.map(todo => [todo.message_id, todo.sender, todo.due, todo.recalled_at ?? null]), [

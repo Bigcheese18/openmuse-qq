@@ -1,45 +1,44 @@
 # openmuse-qq
 
-> 把 QQ 群消息交给 Muse：Muse 负责部署，Muse 的空间负责看。仓库里没有任何界面。
-
-这个仓库是给 Muse 的部署包：把仓库发给 Muse，Muse 就能把它装到沙盒、VPS 或者自己的机器上跑起来，QQ 群消息自动变成待办；待办只在 Muse 的空间里看，所以部署的东西完全不要 UI。
+无界面的 QQ 群消息采集服务。它挂在 Linux QQ 上，把选定群的消息整理成文本文件，交给个人 AI 助手（例如 Muse）读取和判断，AI 助手再把其中的通知、作业和活动整理成待办。待办在 AI 助手自己的页面里查看和管理，本项目也提供了这个页面（[`space/index.html`](space/index.html)）。
 
 > [!WARNING]
-> 非官方项目，与腾讯无关。挂接 QQ 客户端可能违反《QQ 软件许可及服务协议》，账号有被限制或封禁的风险。建议用小号，风险自负。
+> 非官方项目，与腾讯无关。挂接 QQ 客户端可能违反《QQ 软件许可及服务协议》，账号有被限制或封禁的风险。建议使用小号，风险自负。
 
-## 两条路，同一份 todos.json
+## 工作方式
 
-| | A 路：完整 OpenQQ + `listener/` | B 路：精简版 `src/` |
-| --- | --- | --- |
-| 状态 | **已验证，正在跑**：2026-11-27 起在 InstaBox 上真号登录，41 个群 | **还没在真号上验证**，按 [DEPLOY.md](docs/DEPLOY.md#5-主号切换验证-b-路) 做一轮 |
-| 要装什么 | 上游 [OpenQQ](https://github.com/feijx3/OpenQQ)（含 WebUI，`npm install` + 构建）+ listener（依赖 `ws`） | Linux QQ + 本仓库；没有 npm 依赖 |
-| 怎么拿消息 | OpenQQ 的 OneBot 正向 WebSocket → listener | QQ 进程里直接转成文本，一个进程 |
-| 待办 | `listener/data/todos.json` | `data/todos.json` |
-| Docker | 不需要 | 可用可不用（Altare 这类不能跑 Docker 的机器用 `scripts/`） |
+```
+Linux QQ（运行在 Xvfb 虚拟屏幕上）
+  └─ 原生挂接（LD_PRELOAD）→ QQ 内的脚本：群消息转文本、展开合并转发、下载图片、拉取群公告、识别撤回
+       └─ 本机 Unix 套接字 → openmuse-qq 主进程，写入数据目录 data/：
+            messages/YYYY-MM-DD.jsonl   全部消息，按天分文件
+            images/                     图片
+            todos.json                  按关键词挑出的通知（可选用）
+            groups.json、status.json    群列表、运行状态
+            （可选）Webhook 推送
 
-两条路用同一套关键词规则和截止时间算法（[`src/todo-rules.mjs`](src/todo-rules.mjs)），写出的 `todos.json` 字段一样，Muse 读文件、调空间接口导入的方式一样，见 [docs/SPACE.md](docs/SPACE.md)。都不调大模型 API，不需要 Anthropic API Key；标题总结和去重是空间导入时做的。
+AI 助手：node src/main.mjs new 读取新消息 → 判断哪些是待办 → 存进自己的后端 → 在待办页面里查看
+```
 
-B 路推荐的用法是：Muse 每次同步用 `node src/main.mjs new` 读上次之后的**全部新消息**，自己逐条判断哪些是通知、作业、活动，再总结进空间，不靠关键词（见 [docs/SPACE.md](docs/SPACE.md#b-路muse-每次同步怎么读)）。B 路对在收的群还多做四件事：展开合并转发（里面的通知各自变成待办）、定时拉群公告（也按关键词变成待办）、下载照片给 Muse 看图、撤回时给对应的待办标上 `recalled_at`。另外写全量消息（`data/messages/YYYY-MM-DD.jsonl`）、图片（`data/images/`）、群列表（`data/groups.json`）和运行状态（`data/status.json`）。格式和 Muse 要配合的地方见 [docs/SPACE.md](docs/SPACE.md)。
+- 只有一个 Node.js 进程，没有 npm 依赖。
+- 不调用任何大模型 API：判断和总结由 AI 助手完成。
+- 只读：没有发送消息或执行群管理操作的通道，登录凭据不会离开 QQ 进程。
 
-## 页面
+## 快速开始
 
-待办在 Muse 空间里看。页面是 [`space/index.html`](space/index.html)：单个文件、不用构建，浏览器直接打开就能看演示。它要后端提供哪些接口、待办有哪些字段、同步和导入怎么去重（只新增、不覆盖）、每个按钮调哪个接口，都写在 [docs/SPACE-UI.md](docs/SPACE-UI.md)。按那份文档实现接口，别的个人 AI 也能接上这个页面。
+部署前先确认这台机器能登录 QQ，方法见 [docs/DEPLOY.md](docs/DEPLOY.md#2-验证登录)。
 
-## 部署
-
-**第一步永远是：确认这台机器能登录 QQ。** 登录不通，后面都白做。Muse 本机就是实测不通的例子。各台机器的情况、登录验证和保活见 [docs/DEPLOY.md](docs/DEPLOY.md)。
-
-B 路，不用 Docker（Altare、Muse 本机、InstaBox、没有 Docker 的 VPS；Debian / Ubuntu，需要 Node.js 22+）：
+不用 Docker（Debian / Ubuntu，需要 Node.js 22+，以及 root 或 sudo）：
 
 ```bash
 scripts/install.sh
 ```
 
 ```bash
-OPENMUSE_GROUPS_FILE=listener/groups.json OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
+OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
 ```
 
-B 路，用 Docker（InstaBox、有 Docker 的 VPS）：
+使用 Docker：
 
 ```bash
 docker compose build
@@ -49,56 +48,78 @@ docker compose build
 OPENMUSE_VNC=1 docker compose up -d
 ```
 
-首次登录：VNC 只监听本机 5900 端口，用 `ssh -L 5900:127.0.0.1:5900 …` 连过去，用手机 QQ 摄像头对着屏幕上的二维码扫。登录后去掉 `OPENMUSE_VNC=1` 重启，之后一般不用重扫。
+首次登录时，VNC 只监听本机 5900 端口：先用 `ssh -L 5900:127.0.0.1:5900 …` 建立隧道再连接，然后用手机 QQ 的摄像头扫屏幕上的二维码。登录状态保存在磁盘上，之后启动时去掉 `OPENMUSE_VNC=1`，一般不需要重新扫码。
 
-A 路的步骤见 [docs/DEPLOY.md](docs/DEPLOY.md#3-a-路完整-openqq--listener已验证)。
+登录后选择要读取的群：
 
-## B 路命令
+```bash
+node src/main.mjs groups
+```
 
-| 命令 | 作用 | 对应 A 路 |
+```bash
+node src/main.mjs watch 123456789 987654321
+```
+
+常驻运行、上线检查和常见问题见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+## 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `scripts/run.sh` | 启动：虚拟屏幕、可选的 VNC、QQ 和消息采集（即 `node src/main.mjs start` 加上屏幕） |
+| `node src/main.mjs new [--since 游标] [--text]` | 读取上次之后的全部新消息（含转发内容、图片路径、群公告、撤回）和新游标。AI 助手每次同步时调用 |
+| `node src/main.mjs groups` | 列出账号加入的群：群号、群名、人数、是否读取（登录过一次后才有） |
+| `node src/main.mjs watch [群号…] [--all]` | 设定读取哪些群：列出全部要读的群号；`--all` 读取所有群；不带参数时显示当前名单。程序运行中立即生效，不用重启 QQ |
+| `node src/main.mjs replay [天数]` | 用关键词规则重新扫描已保存的消息，补充 `todos.json`（修改关键词后使用） |
+| `node src/main.mjs doctor` | 检查 QQ、原生组件和配置 |
+
+使用 Docker 时，在命令前加 `docker compose exec openmuse-qq`，例如 `docker compose exec openmuse-qq node src/main.mjs groups`。
+
+## 配置
+
+配置文件是 `config/openmuse-qq.json`（Docker 为 `docker-data/config/openmuse-qq.json`），可以从 `config/openmuse-qq.example.json` 复制。没有配置文件时全部使用默认值。
+
+| 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `scripts/run.sh` | 启动（虚拟屏幕、可选 VNC、QQ、收消息），等于 `node src/main.mjs start` 加上屏幕 | OpenQQ + `node listener.mjs` |
-| `node src/main.mjs new [--since 游标] [--text]` | 读上次之后的所有新消息（含转发、图片路径、群公告、撤回）和新游标，Muse 每次同步用 | listener 的 `messages.jsonl` |
-| `node src/main.mjs watch 群号…` | 设定读取哪些群（列出全部要读的群号；`--all` 读所有群；不带参数显示当前名单）。正在运行时立即生效，QQ 不用重启 | 改 `groups.json` 后重启 listener |
-| `node src/main.mjs groups` | 列出这个号加入的群：`群号 \| 群名 \| 人数 \| 在收/不收`（登录过一次才有） | `node getgroups.mjs` |
-| `node src/main.mjs replay [天数]` | 按关键词规则把已保存的消息重新过一遍，补进 `todos.json`（改了关键词后用） | `node replay.mjs` |
-| `node src/main.mjs doctor` | 检查 QQ、原生引导器和配置 | — |
+| `groups` | `[]` | 要读取的群：群号，或 `{ "id": 123, "name": "模电课程群" }`（写了名字时，`todos.json` 用这个名字）。空数组表示读取所有群 |
+| `groupsFile` | `""` | 单独存放群名单的 JSON 文件，路径相对配置文件，格式见 `config/groups.example.json`；与 `groups` 合并。也可以用环境变量 `OPENMUSE_GROUPS_FILE` 指定 |
+| `timezone` | `Asia/Shanghai` | 截止日期和按天分文件都按这个时区计算 |
+| `ignoreSelf` | `true` | 不保存本账号自己发的消息 |
+| `maxAgeMinutes` | `1440` | QQ 启动或机器唤醒后会补收离线消息，早于这个时间的消息跳过 |
+| `keepDays` | `30` | `messages/` 和 `images/` 的保留天数（`todos.json` 不清理） |
+| `expandForwards` | `true` | 展开合并转发（嵌套的展开一层，最多 100 条） |
+| `downloadImages` | `true` | 下载照片（不含表情包） |
+| `imageMinKB` | `20` | 小于这个大小的图片不下载 |
+| `noticePollMinutes` | `30` | 拉取群公告的间隔，`0` 表示关闭 |
+| `noticeMaxAgeDays` | `14` | 发布时间早于这么多天的公告不记录 |
+| `batch.*`、`webhook.*` | | 可选的 Webhook 推送，见 [docs/SPACE.md](docs/SPACE.md#webhook可选) |
 
-Docker 里在命令前加 `docker compose exec openmuse-qq`，例如 `docker compose exec openmuse-qq node src/main.mjs groups`。
+转发展开、图片下载和群公告只对读取名单里的群进行。
 
-## B 路配置
+环境变量：`OPENMUSE_GROUPS_FILE`、`OPENMUSE_QQ_ROOT`（默认 `/opt/QQ`）、`OPENMUSE_DATA_DIR`（默认 `data/`）、`OPENMUSE_VNC` / `OPENMUSE_VNC_PASSWORD`、`OPENMUSE_WEBHOOK_URL` / `OPENMUSE_WEBHOOK_TOKEN` / `OPENMUSE_WEBHOOK_SECRET`、`OPENMUSE_VERBOSE=1`（逐条打印收到的消息）。密钥只放在环境变量或 `.env` 里，不要写进配置文件。
 
-配置文件 `config/openmuse-qq.json`（Docker 是 `docker-data/config/openmuse-qq.json`），从 `config/openmuse-qq.example.json` 复制；不放也行，全用默认值。
+## 接入 AI 助手
 
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `groups` | `[]` | 要收的群：群号，或 listener 格式的 `{ "id": 123, "name": "模电群" }`（名字会写进待办）。空 = 所有群 |
-| `groupsFile` | `""` | 直接读一个 listener 格式的群列表文件，相对配置文件；和 `groups` 合并。也可以用环境变量 `OPENMUSE_GROUPS_FILE` |
-| `timezone` | `Asia/Shanghai` | 截止时间、按天分文件都按这个时区 |
-| `ignoreSelf` | `true` | 不收挂着的这个号自己发的消息 |
-| `maxAgeMinutes` | `1440` | QQ 启动或机器唤醒后会补收离线消息，早于这个时间的跳过 |
-| `keepDays` | `30` | `messages/*.jsonl` 和 `images/` 保留天数（`todos.json` 不删） |
-| `expandForwards` | `true` | 展开在收群的合并转发（嵌套展开一层，最多 100 条） |
-| `downloadImages` | `true` | 下载在收群的照片（表情包不下） |
-| `imageMinKB` | `20` | 小于这个大小的图片不下 |
-| `noticePollMinutes` | `30` | 多久拉一次在收群的群公告；`0` 关闭 |
-| `noticeMaxAgeDays` | `14` | 早于这么多天发布的公告不记 |
-| `batch.*`、`webhook.*` | | 可选 Webhook 推送，见 [docs/SPACE.md](docs/SPACE.md#可选-webhook) |
+| 文档 | 内容 |
+| --- | --- |
+| [docs/SPACE.md](docs/SPACE.md) | 读取消息的方法（`new` 命令和游标）、全部输出文件的格式、Webhook |
+| [docs/SPACE-UI.md](docs/SPACE-UI.md) | 待办页面需要的后端接口、字段、同步和导入规则、每个按钮调用的接口 |
+| [space/index.html](space/index.html) | 待办页面：单个文件，不用构建；直接用浏览器打开就是演示模式 |
 
-环境变量：`OPENMUSE_GROUPS_FILE`、`OPENMUSE_QQ_ROOT`（默认 `/opt/QQ`）、`OPENMUSE_DATA_DIR`（默认 `data/`）、`OPENMUSE_VNC` / `OPENMUSE_VNC_PASSWORD`、`OPENMUSE_WEBHOOK_URL` / `_TOKEN` / `_SECRET`、`OPENMUSE_VERBOSE=1`（逐条打印收到的消息）。
+页面只要求后端有 7 个基本接口（待办的增删改查和同步），群名单、运行状态和运行记录是可选接口，后端没有时页面会隐藏对应部分。Muse 之外的个人 AI 按 [docs/SPACE-UI.md](docs/SPACE-UI.md) 实现这些接口即可接入。
 
-## 和上游 OpenQQ 比
+## 项目状态
 
-B 路精简自 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：C++ 原生挂接原样保留（`LD_PRELOAD` 注入 QQ NT 的 `wrapper.node`，不开调试端口、不改 QQ 安装目录；A 路在 Linux QQ 3.2.34 上真号跑通的就是这一层），去掉了 WebUI、OneBot、发送消息和全部动作、图形化 Bot、AI 接入、MCP、SDK、媒体下载和 Windows 支持，见 [NOTICE.md](NOTICE.md)。QQ 里运行的脚本只往外送已经转成文本的群消息；登录凭据不会离开 QQ 进程，也没有任何能让外部控制 QQ 发消息的通道。
+- 原生挂接层沿用上游 OpenQQ，没有改动。同一套挂接已经在 Linux QQ 3.2.34-53644 上用真实账号跑通过（运行的是完整的上游 OpenQQ）。
+- 本项目新写的部分（消息转文本、合并转发、图片、群公告、撤回、群列表）只在模拟 QQ 的测试中验证过，还没有在真实账号上运行过。首次部署时请按 [docs/DEPLOY.md](docs/DEPLOY.md#7-上线检查) 的上线检查逐项确认。
+- 安装和启动脚本在 Ubuntu 24.04 上实测过，下载 QQ 安装包这一步除外。Docker 镜像还没有完整构建过。
 
 ## 已知限制
 
-- B 路还没在真号上跑过：挂接层和 A 路相同，但「群消息转文本」是新写的，读了 QQ 内部的几个字段（群名、群名片、@、引用原文），没对着真实消息核对过。验证方法见 [DEPLOY.md](docs/DEPLOY.md#5-主号切换验证-b-路)。
-- B 路的转发展开、图片下载、群公告、撤回都照搬了上游的调用方式，但和整条 B 路一样还没在真号上跑过。
-- 图片只是存下来，读不读得懂靠 Muse 看图；语音只有 QQ 给了转写才有文字；视频只显示 `[视频]`。
-- 群公告靠定时拉，最多晚 `noticePollMinutes` 分钟；公告里的图片只记了张数，没有下载。
-- 撤回只给待办标 `recalled_at`，不删已经写下的消息和待办；空间里怎么处理由 Muse 决定。
-- 两条路的 `message_id` 不同：A 路是 OpenQQ 的数字编号，B 路是 `"群号:消息号"` 字符串（QQ 原始消息号超过 JS 安全整数）。见 [docs/SPACE.md](docs/SPACE.md#格式对照与要注意的地方)。
+- 图片只保存文件，内容由 AI 助手自己识别；语音只有 QQ 提供了转写时才有文字；视频只显示 `[视频]`。
+- 群公告靠定时拉取，最多延迟 `noticePollMinutes` 分钟；公告里的图片只记录张数。
+- 撤回只做标记（`messages/` 里的撤回记录、`todos.json` 里的 `recalled_at`），不删除已保存的内容。
+- 消息 id 是字符串 `"群号:消息号"`，因为 QQ 原始的消息号超出了 JavaScript 能精确表示的整数范围。
 
 ## 开发
 
@@ -106,8 +127,12 @@ B 路精简自 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ)：C++ 原生挂
 npm test
 ```
 
-会先编译原生组件，然后跑：原生启动器 + `LD_PRELOAD` 引导对模拟 QQ 宿主的挂接测试、QQ 内脚本对模拟会话的消息转换、转发展开、图片下载、群公告、撤回测试、IPC 端到端测试、关键词和截止时间规则、listener 的 `replay.mjs`、B 路写出的 `todos.json` 与 listener 格式一致、按天分文件、去重、`groups` / `replay` 命令、Webhook 签名。测试不会启动真实 QQ。
+先编译原生组件，再运行全部测试：原生启动器和 `LD_PRELOAD` 引导对模拟 QQ 的挂接、QQ 内脚本对模拟会话的消息转换、合并转发、图片下载、群公告、撤回、IPC 端到端、关键词和截止日期规则、按天分文件与去重、`new` / `groups` / `watch` / `replay` 命令、Webhook 签名，以及待办页面与接入文档是否一致。测试不会启动真实的 QQ。
+
+## 与上游的关系
+
+本项目基于 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 精简而来：保留 C++ 原生挂接（`LD_PRELOAD` 注入 QQ NT 的 `wrapper.node`，不开调试端口，不修改 QQ 安装目录），删除了 WebUI、OneBot、发送消息和全部群操作、图形化 Bot、AI 接入、MCP、SDK 和 Windows 支持。修改清单见 [NOTICE.md](NOTICE.md)。
 
 ## 许可证
 
-[GNU Affero General Public License v3.0 或更高版本](LICENSE)，与上游 OpenQQ 相同；`listener/` 自带的 `package.json` 写的是 MIT。修改说明见 [NOTICE.md](NOTICE.md)。
+[GNU Affero General Public License v3.0 或更高版本](LICENSE)，与上游 OpenQQ 相同。

@@ -1,5 +1,4 @@
-// Keyword rules, due dates and the todo record, shared by both routes so they produce the same todos.json:
-//   listener/  (full OpenQQ over OneBot)  and  src/  (the slim collector).
+// Keyword rules, due dates and the record written to data/todos.json (by `start` and `replay`).
 // The space imports this format (see docs/SPACE.md); keep the field names stable.
 
 // A message that names one of these is a notice worth a todo. Adjust to your groups.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run openmuse-qq on a machine without Docker (Altare, a VPS, InstaBox, the Muse machine); the Docker image uses it too.
+# Run openmuse-qq on a machine without Docker (a VPS, a container or sandbox that cannot run Docker); the Docker image uses it too.
 # Reuses the X display if one is already running, otherwise starts Xvfb; opens VNC for the first login when asked;
 # then runs `node src/main.mjs start` (extra arguments are passed on) and forwards stop signals to it.
 #

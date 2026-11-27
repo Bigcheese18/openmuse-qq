@@ -1,5 +1,5 @@
-// data/todos.json: the same array listener/ writes (A route), so Muse imports either one the same way.
-// Only appends; one todo per message_id. Muse and the space own everything after that (status, edits, dedupe).
+// data/todos.json: notices matched by the keyword rules, as an array the space can import (docs/SPACE.md).
+// Only appends; one todo per message_id. The space owns everything after that (status, edits, dedupe).
 import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 

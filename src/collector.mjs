@@ -1,5 +1,5 @@
 // Events from QQ → filtered (watched groups, own messages, age, duplicates) →
-//   messages/*.jsonl (messages, announcements, recalls), images/<day>/, todos.json (same format as listener/),
+//   messages/*.jsonl (messages, announcements, recalls), images/<day>/, todos.json (keyword-matched notices),
 //   groups.json, status.json, and an optional webhook push batched per group.
 import { createBatcher } from './batcher.mjs';
 import { isoInZone } from './outbox.mjs';

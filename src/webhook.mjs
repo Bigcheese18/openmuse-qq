@@ -8,7 +8,7 @@ export function createWebhook({ url, token = '', secret = '', attempts = 3, retr
     const body = JSON.stringify({ ...payload, source: 'openmuse-qq', sentAt: new Date().toISOString() });
     const headers = { 'Content-Type': 'application/json', 'User-Agent': 'openmuse-qq' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    // Same scheme as OneBot HTTP POST: HMAC-SHA256 of the raw body.
+    // X-Signature: sha256=<HMAC-SHA256 of the raw body>.
     if (secret) headers['X-Signature'] = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
     let lastError;
     for (let attempt = 1; attempt <= attempts; attempt++) {

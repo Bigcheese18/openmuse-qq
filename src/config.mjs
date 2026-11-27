@@ -5,14 +5,14 @@ export const defaults = {
   qqRoot: '',
   // Decides the date in messages/YYYY-MM-DD.jsonl and the offset written into each message's time.
   timezone: 'Asia/Shanghai',
-  // Groups to save: QQ numbers, or listener-style { "id": 123, "name": "模电群" } (the name then wins in todos.json).
+  // Groups to save: QQ numbers, or { "id": 123, "name": "模电群" } (the name then wins in todos.json).
   // Empty = every group the account is in.
   groups: [],
-  // A listener/groups.json to read the list from (A route's file works as is); merged with `groups`.
+  // A separate JSON file holding the list in the same form (config/groups.example.json); merged with `groups`.
   groupsFile: '',
   ignoreSelf: true,
   // Offline sync replays missed messages when QQ starts; older than this are skipped.
-  // 24 hours covers a machine that sleeps (InstaBox) and catches up when it wakes.
+  // 24 hours covers a machine that sleeps on a schedule and catches up when it wakes.
   maxAgeMinutes: 1440,
   // messages/*.jsonl and images/<day>/ older than this many days are deleted.
   keepDays: 30,
@@ -102,7 +102,7 @@ export function loadConfig(path, env = process.env) {
   if (groupsFile) {
     let list;
     try { list = JSON.parse(readFileSync(groupsFile, 'utf8')); } catch (error) { throw new Error(`读取群列表 ${groupsFile} 失败：${error.message}`); }
-    if (!Array.isArray(list)) throw new Error(`群列表 ${groupsFile} 必须是数组，格式同 listener/groups.example.json`);
+    if (!Array.isArray(list)) throw new Error(`群列表 ${groupsFile} 必须是数组，格式见 config/groups.example.json`);
     raw = { ...raw, groups: [...(raw.groups ?? []), ...list], groupsFile };
   }
   return validateConfig(raw, env);

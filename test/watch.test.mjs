@@ -33,14 +33,15 @@ test('watch writes the list into the config, keeps the other settings and names 
   assert.throws(() => run(dir, ['12ab']), /群号 12ab 无效/);
 });
 
-test('with a shared groups file, watch rewrites that file in the listener format and refuses --all', t => {
+test('with a groups file, watch rewrites that file; --all empties it', t => {
   const dir = tempDir(t);
   writeFileSync(join(dir, 'groups.json'), JSON.stringify([{ id: 123456789, name: '模电群' }, { id: 222222222, name: '旧群' }]));
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ groupsFile: 'groups.json', groups: [333333] }));
   assert.match(run(dir, ['123456789', '444444444']), /读取 2 个群（写入 .*groups\.json）/);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')), [{ id: 123456789, name: '模电群' }, { id: 444444444 }]);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).groups, [], 'inline groups would still be merged in');
-  assert.throws(() => run(dir, ['--all']), /不能用 --all/);
+  assert.match(run(dir, ['--all']), /读取所有群（写入 .*groups\.json）/);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')), []);
   const viaEnv = tempDir(t);
   writeFileSync(join(viaEnv, 'shared.json'), '[]');
   run(viaEnv, ['555555555'], { OPENMUSE_GROUPS_FILE: join(viaEnv, 'shared.json') });

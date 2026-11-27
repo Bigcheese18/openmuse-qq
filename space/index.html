@@ -84,9 +84,12 @@ button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-colo
 
 /* Add row: folded into one line until needed */
 .add-toggle { width: 100%; border: 1px dashed var(--line); background: transparent; color: var(--accent); border-radius: 10px; padding: 10px 12px; font-size: 14px; text-align: left; }
+details.groups.unavailable .g-tools, details.groups.unavailable .g-foot { display: none; }
 .add-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
 .add { display: flex; gap: 8px; flex-wrap: wrap; }
 .add input[type="text"] { flex: 1 1 220px; min-width: 0; }
+.add input[type="date"], .edit input[type="date"], .schedule input[type="date"] { flex: 1 1 150px; min-width: 0; }
+.add input[type="time"], .edit input[type="time"], .schedule input[type="time"] { flex: 0 1 120px; min-width: 0; }
 .field { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; font-size: 14px; }
 .field:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 
@@ -145,7 +148,6 @@ button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-colo
 .cal-btn[aria-busy="true"] { opacity: .6; pointer-events: none; }
 .schedule { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
 .schedule span { flex: 1 1 100%; }
-.schedule input { flex: 1 1 180px; min-width: 0; }
 .item.editing { grid-template-columns: 24px auto minmax(0, 1fr); }
 .link { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
 .link:hover { background: var(--surface-2); color: var(--fg); }
@@ -228,7 +230,6 @@ details.log summary small { color: var(--muted); font-weight: 400; font-size: 13
   .tile .l { font-size: 12px; white-space: nowrap; }
   /* iOS zooms into inputs under 16px */
   .field { font-size: 16px; padding: 9px 12px; }
-  .add input[type="datetime-local"] { flex: 1 1 150px; min-width: 0; }
   .add .btn { padding: 9px 18px; font-size: 16px; }
 
   /* Todo card: date | title + days left | check, then quote, source and actions across the full width */
@@ -297,7 +298,8 @@ details.log summary small { color: var(--muted); font-weight: 400; font-size: 13
   <button class="add-toggle" type="button" id="add-toggle" aria-expanded="false" aria-controls="add-form">＋ 自己加一条待办</button>
   <form class="add" id="add-form" autocomplete="off" hidden>
     <input class="field" type="text" id="add-title" placeholder="比如：周四前交实验报告" aria-label="待办内容" required>
-    <input class="field" type="datetime-local" id="add-due" aria-label="截止时间（可不填）">
+    <input class="field" type="date" id="add-date" aria-label="截止日期（可不填）">
+    <input class="field" type="time" id="add-time" aria-label="截止时间（可不填）">
     <button class="btn primary" type="submit">添加</button>
     <button class="btn" type="button" id="add-cancel">取消</button>
   </form>
@@ -327,7 +329,7 @@ details.log summary small { color: var(--muted); font-weight: 400; font-size: 13
         <button class="btn" type="button" id="groups-reset" hidden>还原</button>
         <button class="btn primary" type="button" id="groups-save" disabled>保存</button>
       </div>
-      <p class="note">只有打开的群会被读取、交给 Muse 判断。保存后马上按新名单读取，不用重新登录 QQ。</p>
+      <p class="note">只有打开的群会被读取、交给 AI 判断。保存后马上按新名单读取，不用重新登录 QQ。</p>
     </div>
   </details>
 
@@ -342,134 +344,105 @@ details.log summary small { color: var(--muted); font-weight: 400; font-size: 13
 <script>
 // QQ 群待办 · front end. Contract: docs/SPACE-UI.md in github.com/Bigcheese18/openmuse-qq.
 
-// ============ Connection to the space backend ============
-// The page talks to the backend only through call(op, params). Leave SPACE_API empty to run against the built-in
-// demo backend below; set it (here, or as window.SPACE_API before this script) to the backend's base URL and each
-// operation becomes POST <SPACE_API>/<op> with a JSON body, answered with JSON ({ error } on failure).
-// A platform that calls its server functions differently only needs to change call().
+// ============ Connection to the backend ============
+// The page talks to the backend only through call(op, params). Leave SPACE_API empty to run against the built-in demo
+// backend below; set it (here, or as window.SPACE_API before this script) to the backend's base URL and each operation
+// becomes POST <SPACE_API>/<op> with a JSON body, answered with JSON ({ error } on failure). A platform that calls its
+// server functions differently only needs to change call().
 const SPACE_API = window.SPACE_API || '';
-async function call(op, params = {}) {
+async function call(op, params = {}, { keepalive = false } = {}) {
   if (!SPACE_API) return demoCall(op, params);
   let response;
   try {
     response = await fetch(`${SPACE_API.replace(/\/+$/, '')}/${op}`, {
-      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params),
+      method: 'POST', credentials: 'include', keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params),
     });
   } catch { throw new Error(`连不上后端（${op}）`); }
   let body = null;
   try { body = await response.json(); } catch { /* not JSON */ }
-  if (!response.ok || body?.error) throw new Error(body?.error || `${op} 失败（HTTP ${response.status}）`);
+  if (!response.ok || body?.error) {
+    // 404 / 405 / 501: the backend has no such operation. The optional features hide themselves then.
+    const missing = [404, 405, 501].includes(response.status);
+    const error = new Error(typeof body?.error === 'string' ? body.error : missing ? `后端还没有 ${op} 接口` : `${op} 失败（HTTP ${response.status}）`);
+    error.missing = missing;
+    throw error;
+  }
   return body;
 }
 
-// A record from the backend → the shape the page uses (docs/SPACE-UI.md §3). If the backend still uses older
-// field names, map them here; the alternatives below are guesses for common names, not known space fields.
+// ============ Records: backend fields → page ============
+// A todo on the wire uses the space's field names (docs/SPACE-UI.md §3): due_date + due_time + due_text, in_calendar,
+// group_name, sent_at as a number. Reading also accepts the alternatives listed there, so small differences need no change.
+const pickFrom = r => (...names) => names.map(name => r?.[name]).find(value => value !== undefined && value !== null && value !== '');
+
+// Milliseconds, seconds, a numeric string or ISO text → ISO text, or null.
+function toIso(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const n = typeof value === 'number' ? value : /^\d+(\.\d+)?$/.test(String(value)) ? Number(value) : NaN;
+  const ms = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+// due_date ('YYYY-MM-DD'; todos.json's '… 24:00' / '… 晚' and full times also read) + due_time ('HH:MM' or empty)
+// → { due: the instant used for sorting and expiry (the end of that Beijing day without a time), dueHasTime }.
+function readDue(dateValue, timeValue) {
+  if (dateValue === undefined || dateValue === null || dateValue === '') return { due: null, dueHasTime: false };
+  const text = String(dateValue).trim();
+  const m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (typeof dateValue === 'number' || !m || /T\d|^\d+$/.test(text)) { const due = toIso(dateValue); return { due, dueHasTime: Boolean(due) }; }
+  const date = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  const tm = String(timeValue ?? '').match(/^(\d{1,2}):(\d{2})/) ?? text.slice(m[0].length).match(/(\d{1,2}):(\d{2})/);
+  const time = tm ? (tm[1] === '24' ? '23:59' : `${tm[1].padStart(2, '0')}:${tm[2]}`) : null;
+  return { due: `${date}T${time ?? '23:59'}:00+08:00`, dueHasTime: Boolean(time) };
+}
+// The page's date and time inputs → the wire fields. A time without a date means nothing on its own.
+const dueFields = (date, time) => ({ due_date: date || null, due_time: date && time ? time : null });
+
+const STATUS = { open: 'open', todo: 'open', pending: 'open', done: 'done', completed: 'done', finished: 'done', expired: 'expired' };
 function fromSpace(r) {
-  const pick = (...names) => names.map(name => r[name]).find(value => value !== undefined && value !== null);
-  const status = pick('status') ?? (r.done === true ? 'done' : 'open');
+  const pick = pickFrom(r);
+  const src = pickFrom(r.source ?? {});
+  const hasDate = pick('due_date', 'dueDate') !== undefined;
+  const { due, dueHasTime } = hasDate ? readDue(pick('due_date', 'dueDate'), pick('due_time', 'dueTime')) : readDue(pick('due', 'due_at', 'dueAt', 'deadline'));
+  const group = src('groupName', 'group_name') ?? pick('group_name', 'groupName') ?? '';
   return {
     id: String(pick('id', '_id')),
+    // The id exactly as the backend gave it (a number stays a number) for the calls back.
+    ref: pick('id', '_id'),
     kind: pick('kind') === 'activity' ? 'activity' : 'todo',
     title: String(pick('title') ?? ''),
     detail: String(pick('detail', 'description', 'summary', 'note') ?? ''),
-    due: pick('due', 'dueAt', 'dueDate', 'deadline') ?? null,
-    dueText: pick('dueText', 'due_label', 'dueLabel') ?? null,
+    due, dueHasTime,
+    dueText: pick('due_text', 'dueText', 'due_label') ?? null,
     place: pick('place', 'location') ?? null,
-    status: ['open', 'done', 'expired'].includes(status) ? status : 'open',
+    status: STATUS[pick('status')] ?? (r.done === true || r.done === 1 ? 'done' : 'open'),
     tags: Array.isArray(r.tags) ? r.tags : [],
     badges: Array.isArray(r.badges) ? r.badges.map(b => (Array.isArray(b) ? { text: b[0], tone: b[1] } : b)) : [],
-    calendar: Boolean(pick('calendar', 'inCalendar', 'calendarSet')),
-    calendarAt: pick('calendarAt') ?? null,
-    source: r.source ?? (r.group_name || r.groupName ? { groupId: String(pick('group_id', 'groupId') ?? ''), groupName: pick('group_name', 'groupName'),
-      sender: pick('sender') ?? '', sentAt: pick('sentAt', 'created_at') ?? null, messageIds: r.message_id ? [String(r.message_id)] : [] } : null),
-    origin: pick('origin') ?? (r.source || r.group_name ? 'listener' : 'manual'),
-    recalledAt: pick('recalledAt', 'recalled_at') ?? null,
-    userEdited: Boolean(r.userEdited),
+    calendar: Boolean(pick('in_calendar', 'inCalendar', 'calendar')),
+    group: String(group),
+    // For a todo from a group message created_at is when it was sent; for one added by hand it means nothing here.
+    sentAt: group ? toIso(src('sentAt', 'sent_at') ?? pick('sent_at', 'sentAt', 'message_time', 'created_at')) : null,
+    recalledAt: toIso(pick('recalled_at', 'recalledAt')),
     example: Boolean(r.example),
   };
 }
-
-// ============ Demo backend: same operations and shapes, kept in memory ============
-const hoursFromNow = h => new Date(Math.ceil((Date.now() + h * 3600000) / 3600000) * 3600000).toISOString();
-const DEMO = {
-  todos: [
-    { id: 't1', kind: 'todo', title: '第三次作业完成', detail: '第3次作业已发布，截止12月7日23点59分。', due: '2026-12-07T23:59:00+08:00', dueText: '12月7日',
-      status: 'open', tags: ['作业'], calendar: true, calendarAt: '2026-12-07T23:59:00+08:00', origin: 'listener',
-      source: { groupId: '820000001', groupName: '25电气2模电群', sender: '学委', sentAt: '2026-11-23T21:22:00+08:00', messageIds: ['820000001:7301'] } },
-    { id: 't2', kind: 'todo', title: '交模电实验三的实验报告', detail: '实验三报告周四晚六点前交到学委邮箱', due: '2026-12-03T18:00:00+08:00', dueText: '周四晚六点前',
-      status: 'open', tags: ['实验'], calendar: true, calendarAt: '2026-12-03T18:00:00+08:00', origin: 'listener', example: true,
-      source: { groupId: '820000005', groupName: '模电实验室通知', sender: '实验室老师', sentAt: '2026-11-26T20:05:00+08:00', messageIds: ['820000005:7302'] } },
-    { id: 't6', kind: 'todo', title: '交本学期团费', detail: '团费今晚之前交给团支书，还没交的抓紧', due: hoursFromNow(6), dueText: '今晚',
-      status: 'open', tags: ['班级'], calendar: false, origin: 'listener', example: true,
-      source: { groupId: '820000004', groupName: '电气2501班', sender: '团支书', sentAt: hoursFromNow(-3), messageIds: ['820000004:7303'] } },
-    { id: 't3', kind: 'todo', title: '在志愿时长统计表里核对自己的时长', detail: '大家有空看一下时长表，有问题私聊我', due: null, dueText: null,
-      status: 'open', tags: ['志愿'], calendar: false, origin: 'listener', example: true,
-      source: { groupId: '820000002', groupName: '26电气与电子工程学院志愿活动群', sender: '志愿部', sentAt: '2026-11-27T18:10:00+08:00', messageIds: ['820000002:7304'] } },
-    { id: 't4', kind: 'todo', title: '第二次作业完成', detail: '第2次作业截止11月23日23点59分', due: '2026-11-23T23:59:00+08:00', dueText: '11月23日',
-      status: 'done', tags: ['作业'], calendar: true, origin: 'listener', example: true,
-      source: { groupId: '820000001', groupName: '25电气2模电群', sender: '学委', sentAt: '2026-11-12T21:00:00+08:00', messageIds: ['820000001:7200'] } },
-    { id: 't5', kind: 'todo', title: '提交体测补测报名表', detail: '需要补测的同学25号前把表交给班长', due: '2026-11-25T12:00:00+08:00', dueText: '25号前',
-      status: 'open', tags: ['班级'], calendar: false, origin: 'listener', example: true, recalledAt: null,
-      source: { groupId: '820000004', groupName: '电气2501班', sender: '班长', sentAt: '2026-11-20T09:30:00+08:00', messageIds: ['820000004:7100'] } },
-    { id: 'a1', kind: 'activity', title: '宪法专题讲座观学活动', detail: '对应 12 月 2 日的宪法法治宣传教育活动，第二课堂具体分值还没公布。',
-      due: '2026-12-02T14:00:00+08:00', place: '逸夫楼二楼第二会议室', status: 'open', badges: [{ text: '已报名', tone: 'ok' }, { text: '有第二课堂分', tone: 'info' }], origin: 'listener' },
-    { id: 'a2', kind: 'activity', title: '第二课堂成绩单汇总', detail: '团支书储梓怡发的汇总通知：第二课堂分少于 3 分会被预警，交之前先核对自己的分数。',
-      due: null, place: null, status: 'open', badges: [{ text: '注意预警线', tone: 'warn' }], origin: 'listener' },
-  ],
-  groups: [
-    { id: '820000001', name: '25电气2模电群', memberCount: 96, watched: true, lastMessageAt: '2026-11-28T00:21:00+08:00' },
-    { id: '820000002', name: '26电气与电子工程学院志愿活动群', memberCount: 289, watched: true, lastMessageAt: '2026-11-27T18:10:00+08:00' },
-    { id: '820000003', name: '魏老师作业群', memberCount: 58, watched: true, lastMessageAt: '2026-11-27T21:40:00+08:00' },
-    { id: '820000004', name: '电气2501班', memberCount: 42, watched: true, lastMessageAt: '2026-11-27T22:05:00+08:00', example: true },
-    { id: '820000005', name: '模电实验室通知', memberCount: 130, watched: true, lastMessageAt: '2026-11-26T20:05:00+08:00', example: true },
-    { id: '820000006', name: '院学生会宣传部', memberCount: 37, watched: true, lastMessageAt: '2026-11-25T12:30:00+08:00', example: true },
-    { id: '820000007', name: '摄影协会', memberCount: 210, watched: false, lastMessageAt: '2026-11-27T23:59:00+08:00', example: true },
-    { id: '820000008', name: '王者开黑', memberCount: 15, watched: false, lastMessageAt: '2026-11-28T00:40:00+08:00', example: true },
-    { id: '820000009', name: '校园二手交易', memberCount: 1840, watched: false, lastMessageAt: '2026-11-28T00:38:00+08:00', example: true },
-    { id: '820000010', name: '高中同学群', memberCount: 51, watched: false, lastMessageAt: '2026-11-20T21:00:00+08:00', example: true },
-  ],
-  listener: { state: 'online', qq: '2123862754', groups: 41, host: 'InstaBox · ev', lastMessageAt: '2026-11-28T00:40:00+08:00' },
-  sync: { syncing: false, lastSyncAt: '2026-11-28T00:42:00+08:00', added: 0, error: null },
-  log: [
-    { at: '2026-11-27T18:44:00+08:00', text: '你已报名 12 月 2 日宪法专题讲座；监听关键词扩到活动 / 讲座 / 竞赛 / 学分' },
-    { at: '2026-11-27T18:23:00+08:00', text: '迁移 Altare 暂缓（要再扫一次码，你在外面不方便）；ev 已设定时任务到点续上', internal: true },
-    { at: '2026-11-27T18:02:00+08:00', text: '新增监听群「26电气与电子工程学院志愿活动群」（289 人，全员禁言通知群），监听群共 41 个' },
-    { at: '2026-11-27T17:56:00+08:00', text: '监听范围扩到 40 个大学相关群，回放 211 条消息，抽出 28 条待办' },
-    { at: '2026-11-27T17:44:00+08:00', text: 'QQ 扫码登录成功，群消息开始实时流入' },
-  ],
-};
-const copy = value => JSON.parse(JSON.stringify(value));
-async function demoCall(op, p) {
-  await new Promise(resolve => setTimeout(resolve, 250));
-  const now = new Date().toISOString();
-  const find = id => { const t = DEMO.todos.find(x => x.id === id && !x.deletedAt); if (!t) throw new Error('找不到这条待办'); return t; };
-  const saved = t => { t.updatedAt = now; return { todo: copy(t) }; };
-  switch (op) {
-    case 'listtodos': return { todos: copy(DEMO.todos.filter(t => !t.deletedAt)) };
-    case 'getsyncstatus': return copy(DEMO.sync);
-    case 'requestsync':
-      DEMO.sync = { ...DEMO.sync, syncing: true };
-      setTimeout(() => { DEMO.sync = { syncing: false, lastSyncAt: new Date().toISOString(), added: 0, error: null }; }, 1200);
-      return { started: true };
-    case 'addtodo': {
-      const t = { id: `u${Date.now()}`, kind: 'todo', title: p.title, detail: p.detail ?? '', due: p.due ?? null, dueText: null, place: null, status: 'open',
-        tags: p.tags ?? [], badges: [], calendar: false, calendarAt: null, source: null, origin: 'manual', recalledAt: null, userEdited: false, createdAt: now, updatedAt: now };
-      DEMO.todos.unshift(t);
-      return { todo: copy(t) };
-    }
-    case 'updatetodo': { const t = find(p.id); for (const key of ['title', 'detail', 'due', 'tags']) if (key in p) t[key] = p[key]; t.userEdited = true; return saved(t); }
-    case 'settodostatus': { const t = find(p.id); t.status = p.status; return saved(t); }
-    case 'deletetodo': { find(p.id).deletedAt = now; return { ok: true }; }
-    case 'restoretodo': { const t = DEMO.todos.find(x => x.id === p.id); if (!t) throw new Error('找不到这条待办'); delete t.deletedAt; return saved(t); }
-    case 'addtodotocalendar': { const t = find(p.id); t.calendar = true; t.calendarAt = p.at; return saved(t); }
-    case 'removetodofromcalendar': { const t = find(p.id); t.calendar = false; t.calendarAt = null; return saved(t); }
-    case 'listgroups': return { groups: copy(DEMO.groups) };
-    case 'savegroups': for (const g of DEMO.groups) g.watched = p.watch.includes(g.id); return { watching: p.watch.length };
-    case 'getlistenerstatus': return copy(DEMO.listener);
-    case 'listsynclog': return { entries: copy(DEMO.log.slice(0, p.limit ?? 20)) };
-    default: throw new Error(`演示后端没有 ${op}`);
-  }
+// What a write answers: { todo }, the record itself, or nothing usable (the page then keeps its own change).
+const recordOf = body => body?.todo ?? body?.item ?? (body && typeof body === 'object' && 'id' in body && 'title' in body ? body : null);
+const listOf = body => (Array.isArray(body) ? body : body?.todos ?? body?.items ?? []);
+function syncFrom(s) {
+  const pick = pickFrom(s ?? {});
+  const error = pick('error', 'last_error');
+  return { syncing: Boolean(pick('syncing', 'running')), lastSyncAt: toIso(pick('lastSyncAt', 'last_sync_at', 'lastSync')),
+    added: Number(pick('added', 'added_count', 'new_count') ?? 0) || 0,
+    error: error == null ? null : typeof error === 'string' ? error : error.message || JSON.stringify(error) };
 }
+// getlistenerstatus may forward openmuse-qq's data/status.json as is: the group count then comes from `watching`.
+function listenerFrom(s) {
+  const groups = Number.isInteger(s?.groups) ? s.groups : Array.isArray(s?.watching) ? s.watching.length : null;
+  return { state: s?.state ?? '', qq: s?.qq ? String(s.qq) : '', groups, host: s?.host ?? '' };
+}
+const groupsFrom = body => (Array.isArray(body) ? body : body?.groups ?? []).map(g => ({ id: String(g.id), name: String(g.name ?? ''),
+  memberCount: Number.isInteger(g.memberCount) ? g.memberCount : null, watched: Boolean(g.watched), lastMessageAt: toIso(g.lastMessageAt), example: Boolean(g.example) }));
 
 // ============ Helpers ============
 const TZ = 'Asia/Shanghai';
@@ -483,23 +456,104 @@ const parts = d => {
 const WEEK = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日' };
 // Calendar days between today and a date, both counted in Beijing time.
 const dayIndex = d => { const p = parts(d); return Date.UTC(+p.year, +p.month - 1, +p.day) / 86400000; };
-// A datetime-local value (Beijing wall time) ↔ ISO with +08:00.
-const fromLocalInput = value => (value ? `${value}:00+08:00` : null);
-const toLocalInput = iso => { if (!iso) return ''; const p = parts(iso); return `${p.year}-${p.month.padStart(2, '0')}-${p.day.padStart(2, '0')}T${p.hour}:${p.minute}`; };
+// Date and time inputs (Beijing wall time).
+const dateInput = d => { if (!d) return ''; const p = parts(d); return `${p.year}-${p.month.padStart(2, '0')}-${p.day.padStart(2, '0')}`; };
+const timeInput = t => { if (!t.due || !t.dueHasTime) return ''; const p = parts(t.due); return `${p.hour}:${p.minute}`; };
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+// ============ Demo backend: the same operations, records kept in memory in the wire format ============
+const at = iso => Date.parse(iso);
+const inHours = h => { const ms = Math.ceil((Date.now() + h * 3600000) / 3600000) * 3600000; const p = parts(ms); return { due_date: dateInput(ms), due_time: `${p.hour}:${p.minute}` }; };
+const DEMO = {
+  todos: [
+    { id: 't1', title: '第三次作业完成', detail: '第3次作业已发布，截止12月7日23点59分。', due_date: '2026-12-07', due_time: '23:59', due_text: '12月7日',
+      status: 'open', tags: ['作业'], in_calendar: true, group_id: '820000001', group_name: '模电课程群', sender: '学委', sent_at: at('2026-11-23T21:22:00+08:00'), message_ids: ['820000001:7301'] },
+    { id: 't2', title: '交模电实验三的实验报告', detail: '实验三报告周四晚六点前交到学委邮箱', due_date: '2026-12-03', due_time: '18:00', due_text: '周四晚六点前',
+      status: 'open', tags: ['实验'], in_calendar: true, group_id: '820000005', group_name: '模电实验室通知', sender: '实验室老师', sent_at: at('2026-11-26T20:05:00+08:00'), message_ids: ['820000005:7302'], example: true },
+    { id: 't6', title: '交本学期团费', detail: '团费今晚之前交给团支书，还没交的抓紧', ...inHours(6), due_text: '今晚',
+      status: 'open', tags: ['班级'], in_calendar: false, group_id: '820000004', group_name: '电气2501班', sender: '团支书', sent_at: Date.now() - 3 * 3600000, message_ids: ['820000004:7303'], example: true },
+    { id: 't7', title: '把实习协议签字页交给辅导员', detail: '实习协议明天下班前交到学院办公室', ...inHours(28), due_time: null, due_text: '明天',
+      status: 'open', tags: ['班级'], in_calendar: false, group_id: '820000004', group_name: '电气2501班', sender: '辅导员', sent_at: Date.now() - 5 * 3600000, message_ids: ['820000004:7305'], example: true },
+    { id: 't3', title: '在志愿时长统计表里核对自己的时长', detail: '大家有空看一下时长表，有问题私聊我', due_date: null, due_time: null, due_text: null,
+      status: 'open', tags: ['志愿'], in_calendar: false, group_id: '820000002', group_name: '学院志愿活动群', sender: '志愿部', sent_at: at('2026-11-27T18:10:00+08:00'), message_ids: ['820000002:7304'], example: true },
+    { id: 't4', title: '第二次作业完成', detail: '第2次作业截止11月23日23点59分', due_date: '2026-11-23', due_time: '23:59', due_text: '11月23日',
+      status: 'done', tags: ['作业'], in_calendar: true, group_id: '820000001', group_name: '模电课程群', sender: '学委', sent_at: at('2026-11-12T21:00:00+08:00'), message_ids: ['820000001:7200'], example: true },
+    { id: 't5', title: '提交体测补测报名表', detail: '需要补测的同学25号前把表交给班长', due_date: '2026-11-25', due_time: null, due_text: '25号前',
+      status: 'open', tags: ['班级'], in_calendar: false, group_id: '820000004', group_name: '电气2501班', sender: '班长', sent_at: at('2026-11-20T09:30:00+08:00'), message_ids: ['820000004:7100'], example: true },
+    { id: 'a1', kind: 'activity', title: '宪法专题讲座观学活动', detail: '对应 12 月 2 日的宪法法治宣传教育活动，第二课堂具体分值还没公布。',
+      due_date: '2026-12-02', due_time: '14:00', place: '逸夫楼二楼第二会议室', status: 'open', badges: [{ text: '已报名', tone: 'ok' }, { text: '有第二课堂分', tone: 'info' }], example: true },
+    { id: 'a2', kind: 'activity', title: '第二课堂成绩单汇总', detail: '团支书发的汇总通知：第二课堂分少于 3 分会被预警，交之前先核对自己的分数。',
+      due_date: null, place: null, status: 'open', badges: [{ text: '注意预警线', tone: 'warn' }], example: true },
+  ],
+  groups: [
+    { id: '820000001', name: '模电课程群', memberCount: 96, watched: true, lastMessageAt: '2026-11-28T00:21:00+08:00' },
+    { id: '820000002', name: '学院志愿活动群', memberCount: 289, watched: true, lastMessageAt: '2026-11-27T18:10:00+08:00' },
+    { id: '820000003', name: '高数作业群', memberCount: 58, watched: true, lastMessageAt: '2026-11-27T21:40:00+08:00' },
+    { id: '820000004', name: '电气2501班', memberCount: 42, watched: true, lastMessageAt: '2026-11-27T22:05:00+08:00' },
+    { id: '820000005', name: '模电实验室通知', memberCount: 130, watched: true, lastMessageAt: '2026-11-26T20:05:00+08:00' },
+    { id: '820000006', name: '院学生会宣传部', memberCount: 37, watched: true, lastMessageAt: '2026-11-25T12:30:00+08:00' },
+    { id: '820000007', name: '摄影协会', memberCount: 210, watched: false, lastMessageAt: '2026-11-27T23:59:00+08:00' },
+    { id: '820000008', name: '游戏开黑', memberCount: 15, watched: false, lastMessageAt: '2026-11-28T00:40:00+08:00' },
+    { id: '820000009', name: '校园二手交易', memberCount: 1840, watched: false, lastMessageAt: '2026-11-28T00:38:00+08:00' },
+    { id: '820000010', name: '高中同学群', memberCount: 51, watched: false, lastMessageAt: '2026-11-20T21:00:00+08:00' },
+  ].map(g => ({ ...g, example: true })),
+  // Shaped like data/status.json, plus the host the backend adds.
+  status: { state: 'online', qq: '10001', host: 'VPS', lastMessageAt: '2026-11-28T00:40:00+08:00' },
+  sync: { syncing: false, lastSyncAt: '2026-11-28T00:42:00+08:00', added: 0, error: null },
+  log: [
+    { at: '2026-11-27T18:44:00+08:00', text: '同步完成：新增 2 条待办、1 个活动' },
+    { at: '2026-11-27T18:23:00+08:00', text: '部署机器重启，QQ 登录状态保留，不用重新扫码', internal: true },
+    { at: '2026-11-27T18:02:00+08:00', text: '新增读取「学院志愿活动群」（289 人），现在读取 6 个群' },
+    { at: '2026-11-27T17:56:00+08:00', text: '读取最近 24 小时的消息 211 条，整理出 28 条待办' },
+    { at: '2026-11-27T17:44:00+08:00', text: 'QQ 扫码登录成功，开始接收群消息' },
+  ],
+};
+const copy = value => JSON.parse(JSON.stringify(value));
+async function demoCall(op, p) {
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const now = Date.now();
+  const find = id => { const t = DEMO.todos.find(x => x.id === id && !x.deleted_at); if (!t) throw new Error('找不到这条待办'); return t; };
+  const saved = t => { t.updated_at = now; return { todo: copy(t) }; };
+  switch (op) {
+    case 'listtodos': return { todos: copy(DEMO.todos.filter(t => !t.deleted_at)) };
+    case 'getsyncstatus': return copy(DEMO.sync);
+    case 'requestsync':
+      DEMO.sync = { ...DEMO.sync, syncing: true };
+      setTimeout(() => { DEMO.sync = { syncing: false, lastSyncAt: new Date().toISOString(), added: 0, error: null }; }, 1200);
+      return { started: true };
+    case 'addtodo': {
+      const t = { id: `u${now}`, title: p.title, detail: '', due_date: p.due_date ?? null, due_time: p.due_time ?? null, due_text: null,
+        status: 'open', tags: [], in_calendar: false, created_at: now, updated_at: now };
+      DEMO.todos.unshift(t);
+      return { todo: copy(t) };
+    }
+    case 'updatetodo': { const t = find(p.id); for (const key of ['title', 'detail', 'due_date', 'due_time', 'due_text', 'tags', 'in_calendar']) if (key in p) t[key] = p[key]; return saved(t); }
+    case 'settodostatus': { const t = find(p.id); t.status = p.status; return saved(t); }
+    case 'deletetodo': { find(p.id).deleted_at = now; return { ok: true }; }
+    case 'listgroups': return { groups: copy(DEMO.groups) };
+    case 'savegroups': for (const g of DEMO.groups) g.watched = p.watch.includes(g.id); return { watching: p.watch.length };
+    case 'getlistenerstatus': return { ...copy(DEMO.status), watching: DEMO.groups.filter(g => g.watched).map(g => g.id) };
+    case 'listsynclog': return { entries: copy(DEMO.log.slice(0, p.limit ?? 20)) };
+    default: { const error = new Error(`后端还没有 ${op} 接口`); error.missing = true; throw error; }
+  }
+}
 
 // ============ State ============
 let todos = [];                 // every record from listtodos, both kinds
 let loadState = 'loading';      // loading | ready | error
 let loadError = '';
-let listener = null;            // getlistenerstatus
+let listener = null;            // getlistenerstatus; stays null when the backend has none
 let sync = null;                // getsyncstatus
 let groups = null;              // listgroups, loaded when the panel is first opened
+let groupsNote = '';            // why the list is not there (no listgroups, or it failed)
 let groupDraft = new Set();
 let groupView = 'all', groupQuery = '';
 let filter = store.get('qqtodo-filter') || 'open';
 let confirming = null, editing = null, scheduling = null, undo = null, toastTimer = null;
 const busy = new Set();
+// Deleting waits out the undo window before it reaches the backend: undo never needs a restore operation.
+const UNDO_MS = 5000;
+const pendingDeletes = new Map();   // id → { t, index, timer }
 
 const statusOf = t => (t.status === 'done' ? 'done' : t.status === 'expired' || (t.due && new Date(t.due) < new Date()) ? 'expired' : 'open');
 const todoItems = () => todos.filter(t => t.kind === 'todo');
@@ -530,9 +584,14 @@ function dueBlock(t) {
   if (!t.due) return t.dueText ? `<div class="due"><span class="at">${esc(t.dueText)}</span></div>` : '<div class="due" aria-hidden="true"></div>';
   const p = parts(t.due);
   const days = dayIndex(t.due) - dayIndex(Date.now());
-  const time = `${p.hour}:${p.minute}`;
-  if (statusOf(t) === 'done') return `<div class="due"><span class="at">${time} 截止</span></div>`;
+  // Without a time the whole day counts: "当天截止".
+  const time = t.dueHasTime ? `${p.hour}:${p.minute}` : '';
+  if (statusOf(t) === 'done') return `<div class="due"><span class="at">${time || '当天'} 截止</span></div>`;
   if (statusOf(t) === 'expired') return `<div class="due past"><span class="left">已过 ${Math.max(1, -days)} 天</span><span class="at">${p.month}/${p.day} ${time}</span></div>`;
+  if (!t.dueHasTime) {
+    const left = days === 0 ? '今天' : days === 1 ? '明天' : `<span class="num">${days}</span><small>天</small>`;
+    return `<div class="due${days <= 2 ? ' soon' : ''}"><span class="left">${left}</span><span class="at">${days <= 1 ? '' : `${p.month}/${p.day} `}当天截止</span></div>`;
+  }
   // Within a day the hours left say more than "今天" / "明天".
   const minutes = Math.round((new Date(t.due) - Date.now()) / 60000);
   const left = minutes < 60 ? `<span class="num">${Math.max(1, minutes)}</span><small>分钟</small>`
@@ -547,7 +606,7 @@ function calButton(t) {
   const wait = busy.has(t.id) ? ' aria-busy="true"' : '';
   return t.calendar
     ? `<button class="cal-btn added" type="button" data-act="uncalendar"${wait} aria-label="已在日历，点一下移出">${CAL_ICON}已在日历</button>`
-    : `<button class="cal-btn" type="button" data-act="calendar"${wait}>${CAL_ICON}${busy.has(t.id) ? '加入中…' : '加入日历'}</button>`;
+    : `<button class="cal-btn" type="button" data-act="calendar"${wait}>${CAL_ICON}加入日历</button>`;
 }
 
 function sentLabel(d) { const p = parts(d); return `${p.month}月${p.day}日 ${p.hour}:${p.minute} 发`; }
@@ -557,10 +616,10 @@ function todoItem(t) {
   if (editing === t.id) {
     return `<li class="item editing"><span></span>${calBlock(t.due)}<form class="edit" data-edit="${t.id}">
       <div class="row"><input class="field" type="text" id="edit-title-${t.id}" value="${esc(t.title)}" aria-label="待办内容" required>
-      <input class="field" type="datetime-local" id="edit-due-${t.id}" value="${toLocalInput(t.due)}" aria-label="截止时间"></div>
+      <input class="field" type="date" id="edit-date-${t.id}" value="${dateInput(t.due)}" aria-label="截止日期">
+      <input class="field" type="time" id="edit-time-${t.id}" value="${timeInput(t)}" aria-label="截止时间（可不填）"></div>
       <div class="row"><button class="btn primary" type="submit">保存</button><button class="btn" type="button" data-act="cancel-edit">取消</button></div></form></li>`;
   }
-  const source = t.source;
   return `<li class="item todo is-${st}" data-id="${t.id}">
     <button class="check" type="button" data-act="toggle" aria-pressed="${st === 'done'}" aria-label="${st === 'done' ? '标为未完成' : '标为完成'}：${esc(t.title)}"><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg></button>
     ${calBlock(t.due)}
@@ -568,8 +627,8 @@ function todoItem(t) {
       <div class="title">${esc(t.title)}</div>
       ${t.detail ? `<p class="quote">${esc(t.detail)}</p>` : ''}
       <div class="meta">
-        ${source?.groupName ? `<span class="chip src">${esc(source.groupName)}</span>` : '<span class="chip">自己加的</span>'}
-        ${source?.sentAt ? `<span>${sentLabel(source.sentAt)}</span>` : ''}
+        ${t.group ? `<span class="chip src">${esc(t.group)}</span>` : '<span class="chip">自己加的</span>'}
+        ${t.sentAt ? `<span>${sentLabel(t.sentAt)}</span>` : ''}
         ${t.tags.map(tag => `<span class="chip">${esc(tag)}</span>`).join('')}
         ${t.recalledAt ? '<span class="chip warn">原消息已撤回</span>' : ''}
         ${t.example ? '<span class="chip example">示例</span>' : ''}
@@ -577,8 +636,9 @@ function todoItem(t) {
       <div class="actions">${calButton(t)}<span class="spacer"></span><button class="link" type="button" data-act="edit">编辑</button><button class="link danger" type="button" data-act="delete">删除</button></div>
     </div>
     ${dueBlock(t)}
-    ${scheduling === t.id ? `<form class="schedule" data-schedule="${t.id}"><span>这条没写截止时间，选个时间再加进日历：</span>
-      <input class="field" type="datetime-local" id="sched-${t.id}" aria-label="日历时间" required>
+    ${scheduling === t.id ? `<form class="schedule" data-schedule="${t.id}"><span>这条没写截止时间。选个日期再加进日历，这个日期也会记成截止时间：</span>
+      <input class="field" type="date" id="sched-date-${t.id}" aria-label="日期" required>
+      <input class="field" type="time" id="sched-time-${t.id}" aria-label="时间（可不填）">
       <button class="btn primary" type="submit">加入日历</button><button class="btn" type="button" data-act="cancel-schedule">取消</button></form>` : ''}
     ${confirming === t.id ? `<div class="confirm"><span>删除「${esc(t.title)}」？删掉后不会再从群消息里重新抽出来。</span>
       <button class="btn primary" type="button" data-act="confirm-delete">删除</button><button class="btn" type="button" data-act="cancel-delete">取消</button></div>` : ''}
@@ -624,21 +684,25 @@ function renderActivities() {
   $('activities').hidden = !acts.length;
   $('activity-list').innerHTML = acts.map(a => {
     const p = a.due && parts(a.due);
-    const when = p ? `${p.month}月${p.day}日 ${WEEK[p.weekday]} ${p.hour}:${p.minute}${a.place ? ` · ${esc(a.place)}` : ''}` : '';
+    const when = p ? `${p.month}月${p.day}日 ${WEEK[p.weekday]}${a.dueHasTime ? ` ${p.hour}:${p.minute}` : ''}${a.place ? ` · ${esc(a.place)}` : ''}` : '';
     return `<li class="item activity">${calBlock(a.due, '待定')}<div class="body">
       <div class="title">${esc(a.title)}</div>
       ${when ? `<div class="meta"><span>${when}</span></div>` : ''}
       ${a.detail ? `<p class="quote">${esc(a.detail)}</p>` : ''}
-      <div class="meta">${a.badges.map(b => `<span class="chip ${({ ok: 'ok', warn: 'warn' })[b.tone] ?? 'credit'}">${esc(b.text)}</span>`).join('')}</div></div></li>`;
+      <div class="meta">${a.badges.map(b => `<span class="chip ${({ ok: 'ok', warn: 'warn' })[b.tone] ?? 'credit'}">${esc(b.text)}</span>`).join('')}${a.example ? '<span class="chip example">示例</span>' : ''}</div></div></li>`;
   }).join('');
 }
 
 const STATES = { online: ['在听', ''], waiting_login: ['等登录', ' wait'], starting: ['启动中', ' wait'], offline: ['已掉线', ' off'], stopped: ['已停止', ' off'], failed: ['出错了', ' off'] };
 function renderLive() {
-  const [label, dot] = STATES[listener?.state] ?? ['状态未知', ' wait'];
-  const bits = [`<span class="dot${dot}"></span><span>${label}</span>`];
-  if (listener?.qq) bits.push(`<span>QQ <b class="num">${esc(listener.qq)}</b></span>`);
-  if (Number.isInteger(listener?.groups)) bits.push(`<span><b class="num">${listener.groups}</b> 个群</span>`);
+  const bits = [];
+  // Without getlistenerstatus the page shows the sync state only.
+  if (listener) {
+    const [label, dot] = STATES[listener.state] ?? ['状态未知', ' wait'];
+    bits.push(`<span class="dot${dot}"></span><span>${label}</span>`);
+    if (listener.qq) bits.push(`<span>QQ <b class="num">${esc(listener.qq)}</b></span>`);
+    if (Number.isInteger(listener.groups)) bits.push(`<span><b class="num">${listener.groups}</b> 个群</span>`);
+  }
   if (sync?.syncing) bits.push('<span>正在同步…</span>');
   else if (sync?.lastSyncAt) {
     const sp = parts(sync.lastSyncAt);
@@ -663,11 +727,15 @@ function renderToday() {
 function renderModeNote() {
   const demo = !SPACE_API;
   $('mode-note').hidden = !demo;
-  $('mode-note').textContent = demo ? '演示模式：还没连上空间后端，显示的是内置示例数据（标「示例」的是编的）。' : '';
+  $('mode-note').textContent = demo ? '演示模式：还没连上后端，显示的是内置示例数据（标「示例」的是编的）。' : '';
 }
 
 function renderGroups() {
-  if (!groups) { $('groups-sub').textContent = Number.isInteger(listener?.groups) ? `在读 ${listener.groups} 个` : ''; $('group-list').innerHTML = '<li class="g-empty">正在读取群列表…</li>'; return; }
+  if (!groups) {
+    $('groups-sub').textContent = Number.isInteger(listener?.groups) ? `在读 ${listener.groups} 个` : '';
+    $('group-list').innerHTML = groupsNote || '<li class="g-empty">正在读取群列表…</li>';
+    return;
+  }
   const saved = new Set(groups.filter(g => g.watched).map(g => g.id));
   $('groups-sub').textContent = `在读 ${saved.size} 个 · 不读 ${groups.length - saved.size} 个`;
   const query = groupQuery.trim().toLowerCase();
@@ -696,78 +764,93 @@ function toast(text, undoFn) {
   $('toast-undo').hidden = !undoFn;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; undo = null; }, 5000);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; undo = null; }, UNDO_MS);
 }
 const failed = (what, error) => toast(`${what}失败：${error?.message || '请稍后再试'}`);
 
 // ============ Loading ============
 async function loadTodos() {
-  try { todos = (await call('listtodos')).todos.map(fromSpace); loadState = 'ready'; }
+  try { todos = listOf(await call('listtodos')).map(fromSpace).filter(t => !pendingDeletes.has(t.id)); loadState = 'ready'; }
   catch (error) { if (loadState !== 'ready') { loadState = 'error'; loadError = error.message; } else failed('刷新', error); }
   render();
 }
 async function loadStatus() {
   const [l, s] = await Promise.allSettled([call('getlistenerstatus'), call('getsyncstatus')]);
-  if (l.status === 'fulfilled') listener = l.value;
-  if (s.status === 'fulfilled') sync = s.value;
+  if (l.status === 'fulfilled') listener = listenerFrom(l.value);
+  else if (l.reason?.missing) listener = null;
+  if (s.status === 'fulfilled') sync = syncFrom(s.value);
   renderLive();
   if (!groups) renderGroups();
 }
 async function loadLog() {
   try {
-    const { entries } = await call('listsynclog', { limit: 20 });
+    const { entries = [] } = await call('listsynclog', { limit: 20 });
     $('log').hidden = !entries.length;
-    $('log-sub').textContent = entries.length ? `最近 ${entries.length} 条 · 最新 ${(() => { const p = parts(entries[0].at); return `${p.hour}:${p.minute}`; })()}` : '';
-    $('log-list').innerHTML = entries.map(e => { const p = parts(e.at); return `<li><time class="num">${p.hour}:${p.minute}</time><span>${esc(e.text)}${e.internal ? ' <span class="chip">运维</span>' : ''}</span></li>`; }).join('');
+    $('log-sub').textContent = entries.length ? `最近 ${entries.length} 条 · 最新 ${(() => { const p = parts(toIso(entries[0].at)); return `${p.hour}:${p.minute}`; })()}` : '';
+    $('log-list').innerHTML = entries.map(e => { const p = parts(toIso(e.at)); return `<li><time class="num">${p.hour}:${p.minute}</time><span>${esc(e.text)}${e.internal ? ' <span class="chip">运维</span>' : ''}</span></li>`; }).join('');
   } catch { $('log').hidden = true; }   // optional operation
 }
 async function loadGroups() {
-  try { groups = (await call('listgroups')).groups; groupDraft = new Set(groups.filter(g => g.watched).map(g => g.id)); }
-  catch (error) { $('group-list').innerHTML = `<li class="g-empty">读不到群列表：${esc(error.message)}</li>`; return; }
+  groupsNote = '';
+  renderGroups();
+  try { groups = groupsFrom(await call('listgroups')); groupDraft = new Set(groups.filter(g => g.watched).map(g => g.id)); }
+  catch (error) {
+    groupsNote = error.missing
+      ? '<li class="g-empty">后端还没有群名单接口（listgroups）。读取哪些群可以先在部署机器上用 node src/main.mjs watch 设置。</li>'
+      : `<li class="g-empty">读不到群列表：${esc(error.message)} <button class="link" type="button" data-groups-retry>重试</button></li>`;
+    // Without the operation there is nothing to search or save.
+    $('groups').classList.toggle('unavailable', Boolean(error.missing));
+  }
   renderGroups();
 }
 
 // ============ Actions ============
 // Each change shows at once, is sent to the backend, and is rolled back if the backend refuses it.
-const replace = (t, record) => Object.assign(t, fromSpace(record));
+const replace = (t, body) => { const record = recordOf(body); if (record) Object.assign(t, fromSpace(record)); };
 
 async function setStatus(t, status) {
   const before = t.status;
   t.status = status; render();
-  try { replace(t, (await call('settodostatus', { id: t.id, status })).todo); render(); return true; }
+  try { replace(t, await call('settodostatus', { id: t.ref, status })); render(); return true; }
   catch (error) { t.status = before; render(); failed('保存', error); return false; }
 }
 
-async function addToCalendar(t, at) {
+// The calendar is the in_calendar field, set through updatetodo; the backend puts the todo into the calendar at its
+// due date and time, or takes it out (docs/SPACE-UI.md §2). A todo without a due date gets the one picked for it.
+async function setCalendar(t, on, due = null) {
+  const before = { calendar: t.calendar, due: t.due, dueHasTime: t.dueHasTime };
+  const change = { in_calendar: on, ...(due ? dueFields(due.date, due.time) : {}) };
+  t.calendar = on;
+  if (due) Object.assign(t, readDue(change.due_date, change.due_time));
   busy.add(t.id); scheduling = null; render();
   try {
-    replace(t, (await call('addtodotocalendar', { id: t.id, at })).todo);
-    toast(`已加入日历：${t.title}`, () => removeFromCalendar(t, true));
-  } catch (error) { failed('加入日历', error); }
+    replace(t, await call('updatetodo', { id: t.ref, ...change }));
+    if (t.calendar !== on) throw new Error('后端没有保存日历标记（updatetodo 要支持 in_calendar）');
+    return true;
+  } catch (error) { Object.assign(t, before); failed(on ? '加入日历' : '移出日历', error); return false; }
   finally { busy.delete(t.id); render(); }
 }
 
-async function removeFromCalendar(t, quiet = false) {
-  const at = t.calendarAt || t.due;
-  busy.add(t.id); render();
-  try {
-    replace(t, (await call('removetodofromcalendar', { id: t.id })).todo);
-    if (!quiet) toast(`已移出日历：${t.title}`, () => addToCalendar(t, at));
-  } catch (error) { failed('移出日历', error); }
-  finally { busy.delete(t.id); render(); }
-}
-
-async function removeTodo(t) {
+function removeTodo(t) {
   const index = todos.indexOf(t);
   todos.splice(index, 1); confirming = null; render();
-  try {
-    await call('deletetodo', { id: t.id });
-    toast(`已删除：${t.title}`, async () => {
-      try { replace(t, (await call('restoretodo', { id: t.id })).todo); todos.splice(index, 0, t); render(); }
-      catch (error) { failed('恢复', error); }
-    });
-  } catch (error) { todos.splice(index, 0, t); render(); failed('删除', error); }
+  const entry = { t, index, timer: setTimeout(() => sendDelete(t.id), UNDO_MS) };
+  pendingDeletes.set(t.id, entry);
+  toast(`已删除：${t.title}`, () => {
+    if (!pendingDeletes.delete(t.id)) return;
+    clearTimeout(entry.timer);
+    todos.splice(Math.min(index, todos.length), 0, t); render();
+  });
 }
+async function sendDelete(id, keepalive = false) {
+  const entry = pendingDeletes.get(id);
+  if (!entry) return;
+  clearTimeout(entry.timer); pendingDeletes.delete(id);
+  try { await call('deletetodo', { id: entry.t.ref }, { keepalive }); }
+  catch (error) { todos.splice(Math.min(entry.index, todos.length), 0, entry.t); render(); failed('删除', error); }
+}
+// Leaving the page closes the undo window: send the deletes still waiting.
+addEventListener('pagehide', () => { for (const id of [...pendingDeletes.keys()]) sendDelete(id, true); });
 
 async function requestSync() {
   const button = $('refresh');
@@ -778,7 +861,7 @@ async function requestSync() {
     const until = Date.now() + 90000;
     do {
       await new Promise(resolve => setTimeout(resolve, 1500));
-      sync = await call('getsyncstatus');
+      sync = syncFrom(await call('getsyncstatus'));
       renderLive();
     } while (sync.syncing && Date.now() < until);
     await loadTodos();
@@ -813,10 +896,10 @@ $('todo-list').addEventListener('click', e => {
     return;
   }
   if (act === 'calendar' && t) {
-    // No due date: ask for a time first.
-    if (t.due) { addToCalendar(t, t.due); return; }
+    // No due date: ask for one first.
+    if (t.due) { setCalendar(t, true).then(ok => { if (ok) toast(`已加入日历：${t.title}`, () => setCalendar(t, false)); }); return; }
     scheduling = id; confirming = editing = null;
-  } else if (act === 'uncalendar' && t) { removeFromCalendar(t); return; }
+  } else if (act === 'uncalendar' && t) { setCalendar(t, false).then(ok => { if (ok) toast(`已移出日历：${t.title}`, () => setCalendar(t, true)); }); return; }
   else if (act === 'cancel-schedule') scheduling = null;
   else if (act === 'delete') { confirming = id; editing = scheduling = null; }
   else if (act === 'cancel-delete') confirming = null;
@@ -825,7 +908,7 @@ $('todo-list').addEventListener('click', e => {
   else if (act === 'cancel-edit') editing = null;
   render();
   if (act === 'edit') $(`edit-title-${id}`)?.focus();
-  if (act === 'calendar') $(`sched-${id}`)?.focus();
+  if (act === 'calendar') $(`sched-date-${id}`)?.focus();
 });
 
 $('todo-list').addEventListener('submit', async e => {
@@ -833,8 +916,9 @@ $('todo-list').addEventListener('submit', async e => {
   const sched = e.target.closest('[data-schedule]');
   if (sched) {
     const t = todos.find(x => x.id === sched.dataset.schedule);
-    const at = fromLocalInput($(`sched-${t.id}`).value);
-    if (t && at) addToCalendar(t, at);
+    const date = $(`sched-date-${t.id}`).value;
+    if (t && date) setCalendar(t, true, { date, time: $(`sched-time-${t.id}`).value })
+      .then(ok => { if (ok) toast(`已加入日历：${t.title}`, () => setCalendar(t, false, { date: '', time: '' })); });
     return;
   }
   const form = e.target.closest('[data-edit]');
@@ -842,10 +926,18 @@ $('todo-list').addEventListener('submit', async e => {
   const t = todos.find(x => x.id === form.dataset.edit);
   const title = $(`edit-title-${t.id}`).value.trim();
   if (!title) return;
-  const change = { title, due: fromLocalInput($(`edit-due-${t.id}`).value) };
-  const before = { title: t.title, due: t.due };
-  Object.assign(t, change); editing = null; render();
-  try { replace(t, (await call('updatetodo', { id: t.id, ...change })).todo); render(); toast('已保存'); }
+  // Only what the user changed goes to the backend.
+  const date = $(`edit-date-${t.id}`).value, time = $(`edit-time-${t.id}`).value;
+  const change = {};
+  if (title !== t.title) change.title = title;
+  if (date !== dateInput(t.due) || time !== timeInput(t)) Object.assign(change, dueFields(date, time));
+  editing = null;
+  if (!Object.keys(change).length) { render(); return; }
+  const before = { title: t.title, due: t.due, dueHasTime: t.dueHasTime };
+  t.title = title;
+  if ('due_date' in change) Object.assign(t, readDue(change.due_date, change.due_time));
+  render();
+  try { replace(t, await call('updatetodo', { id: t.ref, ...change })); render(); toast('已保存'); }
   catch (error) { Object.assign(t, before); render(); failed('保存', error); }
 });
 
@@ -864,10 +956,12 @@ $('add-form').addEventListener('submit', async e => {
   if (!title) return;
   const submit = e.target.querySelector('[type="submit"]');
   submit.disabled = true;
+  // A time alone means today.
+  const time = $('add-time').value, date = $('add-date').value || (time ? dateInput(Date.now()) : '');
   try {
-    const { todo } = await call('addtodo', { title, due: fromLocalInput($('add-due').value) });
-    todos.unshift(fromSpace(todo));
-    $('add-title').value = ''; $('add-due').value = '';
+    const record = recordOf(await call('addtodo', { title, ...dueFields(date, time) }));
+    if (record) todos.unshift(fromSpace(record)); else await loadTodos();
+    $('add-title').value = ''; $('add-date').value = ''; $('add-time').value = '';
     if (filter !== 'all') filter = 'open';
     showAdd(false); render();
     toast(`已添加：${title}`);
@@ -885,6 +979,7 @@ $('group-view').addEventListener('click', e => {
   if (button && groups) { groupView = button.dataset.view; renderGroups(); }
 });
 $('group-list').addEventListener('click', e => {
+  if (e.target.closest('[data-groups-retry]')) { loadGroups(); return; }
   const button = e.target.closest('[data-group]');
   if (!button) return;
   const id = button.dataset.group;
@@ -915,7 +1010,7 @@ renderGroups();
 loadTodos();
 loadStatus();
 loadLog();
-// Every minute: "N 分钟前同步", the hours left and, across midnight, the date and the groups. Status every 5 minutes.
+// Every minute: "N 分钟前同步", the time left and, across midnight, the date. Status every 5 minutes.
 setInterval(() => { renderLive(); render(); }, 60000);
 setInterval(loadStatus, 300000);
 </script>

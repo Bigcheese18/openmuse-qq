@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { readNew, renderText } from '../src/reader.mjs';
 
 const NOW = Date.parse('2026-11-28T10:00:00+08:00');
-const group = { id: '123456789', name: '25电气2模电群' };
+const group = { id: '123456789', name: '模电课程群' };
 const msg = (n, time, text, extra = {}) => ({ id: `123456789:${n}`, time, group, sender: { id: '20002', name: '张三' }, text, atMe: false, atAll: false, ...extra });
 const line = record => JSON.stringify(record) + '\n';
 
@@ -61,17 +61,17 @@ test('text form: one readable line per record with ids, forwards and images inde
   const dir = setup(t);
   const { lines } = readNew(dir, { since: '2026-11-28:0' });
   assert.equal(renderText(lines), [
-    '[11-28 09:00] 25电气2模电群 | 张三: [合并转发]〔123456789:3〕',
+    '[11-28 09:00] 模电课程群 | 张三: [合并转发]〔123456789:3〕',
     '    ↳ 转发 辅导员 11-27 20:00: 明天交实验报告',
     '    带上预习',
-    '[11-28 09:01] 25电气2模电群 | 张三（@全体）: 通知见图[图片]〔123456789:4〕',
+    '[11-28 09:01] 模电课程群 | 张三（@全体）: 通知见图[图片]〔123456789:4〕',
     '    ↳ 图片 images/2026-11-28/123456789_4_1.jpg',
-    '[11-28 09:02] 25电气2模电群 | 群公告（含 1 张图）: 周五开班会〔123456789:notice:f1〕',
-    '[11-28 09:03] 25电气2模电群 | 撤回了〔123456789:4〕',
+    '[11-28 09:02] 模电课程群 | 群公告（含 1 张图）: 周五开班会〔123456789:notice:f1〕',
+    '[11-28 09:03] 模电课程群 | 撤回了〔123456789:4〕',
   ].join('\n'));
   const out = execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0', '--text',
     '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' });
-  assert.match(out, /^\[11-28 09:00\] 25电气2模电群 \| 张三: \[合并转发\]/);
+  assert.match(out, /^\[11-28 09:00\] 模电课程群 \| 张三: \[合并转发\]/);
   assert.match(out, /\n# cursor=2026-11-28:\d+ count=4 more=false\n$/);
   const json = JSON.parse(execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0',
     '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' }));

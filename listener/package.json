@@ -1,1 +1,0 @@
-{"dependencies":{"ws":"^8.23.0"},"description":"Listen to QQ group notices via OpenQQ OneBot websocket and extract todos","license":"MIT","name":"open-muse-qq-listener","scripts":{"groups":"node getgroups.mjs","replay":"node replay.mjs","start":"node listener.mjs"},"type":"module","version":"1.0.0"}

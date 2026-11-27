@@ -26,5 +26,5 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./docker-data/config:/app/config   # openmuse-qq.json (optional)
-      - ./docker-data/data:/app/data       # todos.json, messages/*.jsonl, groups.json, status.json for Muse; qq.log
+      - ./docker-data/data:/app/data       # messages/*.jsonl, images/, todos.json, groups.json, status.json; qq.log
       - ./docker-data/qq:/root/.config/QQ  # QQ login state: keep it, or you scan the QR code again

@@ -90,7 +90,7 @@ async function start(config) {
     clearTimeout(startupTimer);
     qqPid = pid;
     collector.setState('waiting_login');
-    log.info(`已挂接 QQ（PID ${pid}），等待登录（首次登录要用 VNC 扫码，见 README 部署第 3 步）`);
+    log.info(`已挂接 QQ（PID ${pid}），等待登录（首次登录要用 VNC 扫码，见 docs/DEPLOY.md）`);
   });
   channel.events.on('event', event => {
     switch (event.type) {
@@ -163,7 +163,7 @@ function printGroups() {
 }
 
 // `replay [天数]`: run the todo rules again over saved messages (default: all files still kept) into todos.json.
-// Same job as listener/replay.mjs; useful after changing the keywords in src/todo-rules.mjs.
+// Useful after changing the keywords in src/todo-rules.mjs.
 function replay(config, days) {
   const dir = join(dataDir, 'messages');
   const since = days ? dayInZone(Date.now() - (days - 1) * 86400000, config.timezone) : '';
@@ -209,8 +209,9 @@ function runningStart(pid) {
   } catch { return false; }
 }
 
-// `watch [群号…] [--all]`: which groups to read. Writes the list where it already lives (the groups file shared with
-// listener/, or `groups` in the config file) and tells a running `start` to switch at once, without restarting QQ.
+// `watch [群号…] [--all]`: which groups to read. Writes the list where it already lives (the groups file, or `groups`
+// in the config file) and tells a running `start` to switch at once, without restarting QQ.
+// An empty list means every group, in either place.
 function watchGroups(config, ids) {
   const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: 3650 });
   const known = new Map((outbox.read('groups.json', {}).groups ?? []).map(group => [group.id, group.name]));
@@ -230,8 +231,7 @@ function watchGroups(config, ids) {
   catch (error) { if (error.code !== 'ENOENT') throw new Error(`读取配置 ${configPath} 失败：${error.message}`); }
   let target;
   if (config.groupsFile) {
-    if (values.all) throw new Error(`群列表写在 ${config.groupsFile}（和 listener 共用，listener 把空列表当成一个都不读），不能用 --all；把要读的群号都列出来`);
-    writeJson(config.groupsFile, list.map(id => ({ id: Number(id), ...(nameOf(id) ? { name: nameOf(id) } : {}) })));
+    writeJson(config.groupsFile, values.all ? [] : list.map(id => ({ id: Number(id), ...(nameOf(id) ? { name: nameOf(id) } : {}) })));
     // Groups written into the config itself would still be merged in: the file is now the whole list.
     if (Array.isArray(raw.groups) && raw.groups.length) { raw.groups = []; writeJson(configPath, raw); }
     target = config.groupsFile;
