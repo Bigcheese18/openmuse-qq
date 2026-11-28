@@ -2,9 +2,9 @@
 
 // Runs inside the QQ process. Turns QQ NT group messages into small plain-text events.
 // Ported from OpenQQ's native/events.cjs and native/extended.cjs (AGPL-3.0-or-later): the UID → QQ-number lookup order,
-// merged-forward fetching (getMultiMsg), rich-media download (downloadRichMedia + onRichMediaDownloadComplete),
-// recall detection, and the announcement fetch (getGroupBulletinList with a qun.qq.com pskey).
-// The network work (forwards, images, announcements) is only done for watched groups. Login tickets and the pskey
+// merged-forward fetching (getMultiMsg), rich-media download (downloadRichMedia + onRichMediaDownloadComplete, the
+// download type 2 for files), recall detection, and the announcement fetch (getGroupBulletinList with a qun.qq.com pskey).
+// The network work (forwards, photos, files, announcements) is only done for watched groups. Login tickets and the pskey
 // never leave this process.
 
 const fs = require('node:fs');
@@ -13,9 +13,17 @@ const MAX_TEXT = 4000;
 const FORWARD_DEPTH = 2;
 const FORWARD_LIMIT = 100;
 const FORWARD_ITEM_TEXT = 1000;
+// Photos and files downloaded for one message, and again for the merged forward it carries.
+const MEDIA_PER_MESSAGE = 20;
+const NOTICE_PICS = 9;
 const DEFAULTS = {
-  watch: [], images: true, imageMinBytes: 20 * 1024, forwards: true, noticePollMinutes: 30,
-  noticeFirstDelayMs: 20000, noticeGapMs: 2000, mediaTimeoutMs: 15000, lookupTimeoutMs: 5000,
+  watch: [], images: true, imageMinBytes: 10 * 1024, files: true, fileMaxBytes: 30 * 1024 * 1024, forwards: true, noticePollMinutes: 30,
+  noticeFirstDelayMs: 20000, noticeGapMs: 2000, mediaTimeoutMs: 15000, fileTimeoutMs: 120000, lookupTimeoutMs: 5000,
+};
+// Where QQ keeps each kind of media element, and the downloadRichMedia downloadType for it.
+const MEDIA = {
+  2: { field: 'picElement', label: '图片', downloadType: 1, path: value => value.sourcePath },
+  3: { field: 'fileElement', label: '文件', downloadType: 2, path: value => value.filePath },
 };
 const validUin = value => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const str = value => (typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value));
@@ -86,6 +94,17 @@ function outcome(result, what) {
   return result;
 }
 
+// At most `size` downloads at a time; the rest wait their turn.
+function limiter(size) {
+  let active = 0;
+  const waiting = [];
+  return async task => {
+    if (active >= size) await new Promise(resolve => waiting.push(resolve));
+    active++;
+    try { return await task(); } finally { active--; waiting.shift()?.(); }
+  };
+}
+
 function withTimeout(promise, ms, message) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })])
@@ -146,7 +165,7 @@ function createReceiver(session, self, emit, current, options = {}) {
   }
   const report = (stage, error) => { if (current()) emit({ type: 'event_error', stage, error: error.message }); };
 
-  // Images: QQ reports a finished download on the message listener (onRichMediaDownloadComplete).
+  // Photos and files: QQ reports a finished download on the message listener (onRichMediaDownloadComplete).
   const downloadWaiters = new Map();
   function resolveDownloadNotify(notify) {
     if (!notify || typeof notify !== 'object') return;
@@ -157,30 +176,22 @@ function createReceiver(session, self, emit, current, options = {}) {
     const code = notify.fileErrCode === undefined || notify.fileErrCode === null ? '' : String(notify.fileErrCode);
     const message = typeof notify.fileErrMsg === 'string' ? notify.fileErrMsg.trim() : '';
     if ((code !== '' && code !== '0') || (code === '' && message !== '')) {
-      for (const waiter of [...waiters]) waiter.reject(new Error(message || `QQ 图片下载失败（${code}）`));
+      for (const waiter of [...waiters]) waiter.reject(new Error(message || `QQ 下载失败（${code}）`));
       return;
     }
     // A progress receipt has no file yet; the later receipt, or the timeout, decides.
     existingFile(notify.filePath).then(ready => { if (ready) for (const waiter of [...waiters]) waiter.resolve(ready); });
   }
-  let downloading = 0;
-  const queue = [];
-  async function downloadImage(peer, msgId, element) {
-    if (downloading >= 2) await new Promise(resolve => queue.push(resolve));
-    downloading++;
-    try { return await downloadOne(peer, msgId, element); }
-    finally { downloading--; queue.shift()?.(); }
-  }
-  async function downloadOne(peer, msgId, element) {
-    const pic = element.picElement ?? {};
-    // Stickers (sub type 1) and small images are not notices.
-    if (Number(pic.picSubType ?? 0) !== 0) return undefined;
-    const size = Number(pic.fileSize ?? 0);
-    if (size && size < opts.imageMinBytes) return undefined;
-    const ready = await existingFile(pic.sourcePath);
+  // Separate queues, so a large file does not hold up the photos behind it.
+  const photoQueue = limiter(3);
+  const fileQueue = limiter(1);
+  async function download(peer, msgId, element) {
+    const kind = MEDIA[element.elementType];
+    const value = element[kind.field] ?? {};
+    const ready = await existingFile(kind.path(value));
     if (ready) return ready;
     const service = session.getMsgService?.();
-    if (typeof service?.downloadRichMedia !== 'function' || !element.elementId) return undefined;
+    if (typeof service?.downloadRichMedia !== 'function' || !element.elementId || !/^\d+$/.test(msgId)) return undefined;
     const key = `${msgId}:${element.elementId}`;
     let waiter;
     const done = new Promise((resolve, reject) => {
@@ -188,14 +199,15 @@ function createReceiver(session, self, emit, current, options = {}) {
       if (!downloadWaiters.has(key)) downloadWaiters.set(key, new Set());
       downloadWaiters.get(key).add(waiter);
     });
+    done.catch(() => {});
     try {
       const result = await service.downloadRichMedia({ fileModelId: '0', downSourceType: 0, triggerType: 1, msgId, chatType: peer.chatType,
-        peerUid: peer.peerUid, elementId: str(element.elementId), thumbSize: 0, filePath: '', downloadType: 1 });
-      if (result?.result !== undefined && result.result !== 0) throw new Error(result.errMsg || `QQ 拒绝下载图片（${result.result}）`);
-      const already = await existingFile(pic.sourcePath);
+        peerUid: peer.peerUid, elementId: str(element.elementId), thumbSize: 0, filePath: '', downloadType: kind.downloadType });
+      if (result?.result !== undefined && result.result !== 0) throw new Error(result.errMsg || `QQ 拒绝下载${kind.label}（${result.result}）`);
+      const already = await existingFile(kind.path(value));
       if (already) return already;
-      const notified = await withTimeout(done, opts.mediaTimeoutMs, '图片下载超时');
-      return (await existingFile(notified)) || (await existingFile(pic.sourcePath));
+      const notified = await withTimeout(done, element.elementType === 3 ? opts.fileTimeoutMs : opts.mediaTimeoutMs, `${kind.label}下载超时`);
+      return (await existingFile(notified)) || (await existingFile(kind.path(value)));
     } finally {
       const set = downloadWaiters.get(key);
       set?.delete(waiter);
@@ -203,9 +215,47 @@ function createReceiver(session, self, emit, current, options = {}) {
     }
   }
 
+  // The photos and files of one message (or of one message inside a merged forward), in the order they appear.
+  // Photos: not stickers, not under imageMinBytes. Files: every one is listed; those over fileMaxBytes or that fail
+  // to download say so (`skipped`), so a reader knows to open them in QQ.
+  // In a forward (budget.forward), the first failed download stops the rest: they would most likely fail the same way.
+  async function mediaOf(peer, msgId, elements, budget) {
+    const found = await Promise.all(elements.map(async element => {
+      if (budget.stop) return undefined;
+      if (element?.elementType === 2 && opts.images) {
+        const pic = element.picElement ?? {};
+        const size = Number(pic.fileSize ?? 0);
+        if (Number(pic.picSubType ?? 0) !== 0 || (size && size < opts.imageMinBytes) || budget.left-- <= 0) return undefined;
+        try {
+          const path = await photoQueue(() => (budget.stop ? undefined : download(peer, msgId, element)));
+          if (path) return { image: { path, name: str(pic.fileName) } };
+          if (budget.forward) budget.stop = true;
+        } catch (error) { if (budget.forward) budget.stop = true; report('msg/image', error); }
+        return undefined;
+      }
+      if (element?.elementType === 3 && opts.files) {
+        const file = element.fileElement ?? {};
+        const size = Number(file.fileSize ?? 0);
+        const entry = { name: str(file.fileName) || '未命名', size: Number.isSafeInteger(size) && size > 0 ? size : 0 };
+        if (opts.fileMaxBytes && entry.size > opts.fileMaxBytes) return { file: { ...entry, skipped: 'too_large' } };
+        if (budget.left-- <= 0) return { file: { ...entry, skipped: 'limit' } };
+        try {
+          const path = await fileQueue(() => (budget.stop ? undefined : download(peer, msgId, element)));
+          if (path) return { file: { ...entry, path } };
+          if (budget.forward) budget.stop = true;
+        } catch (error) { if (budget.forward) budget.stop = true; report('msg/file', error); }
+        return { file: { ...entry, skipped: 'failed' } };
+      }
+      return undefined;
+    }));
+    const images = found.map(item => item?.image).filter(Boolean);
+    const files = found.map(item => item?.file).filter(Boolean);
+    return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) };
+  }
+
   // Merged forwards: getMultiMsg(peer, rootMsgId, parentMsgId), where root is the message in the chat and parent the one
   // that directly carries the (possibly nested) forward. The result is flattened into lines.
-  async function forwardLines(peer, root, parent, depth, budget) {
+  async function forwardLines(peer, root, parent, depth, budget, media) {
     const result = outcome(await withTimeout(session.getMsgService().getMultiMsg({ chatType: peer.chatType, peerUid: peer.peerUid, guildId: '' }, root, parent),
       8000, '合并转发内容获取超时'), '获取合并转发');
     if (!Array.isArray(result?.msgList)) throw new Error('合并转发内容结构未适配');
@@ -215,9 +265,11 @@ function createReceiver(session, self, emit, current, options = {}) {
       const elements = Array.isArray(item.elements) ? item.elements : [];
       const text = elements.map(element => elementText(element, self, {})).join('').trim().slice(0, FORWARD_ITEM_TEXT);
       const sender = str(item.sendMemberName) || str(item.sendNickName) || (validUin(item.senderUin) ? str(item.senderUin) : '');
-      if (text) lines.push({ sender, time: Number(item.msgTime) || 0, text });
+      // QQ keys a forwarded photo or file by the forwarded message's own id, in the chat the forward was posted to.
+      const attached = media && /^\d+$/.test(str(item.msgId)) ? await mediaOf(peer, str(item.msgId), elements, media) : {};
+      if (text) lines.push({ sender, time: Number(item.msgTime) || 0, text, ...attached });
       if (depth + 1 < FORWARD_DEPTH && elements.some(element => element?.elementType === 16) && /^\d+$/.test(str(item.msgId))) {
-        lines.push(...await forwardLines(peer, root, str(item.msgId), depth + 1, budget));
+        lines.push(...await forwardLines(peer, root, str(item.msgId), depth + 1, budget, media));
       }
     }
     return lines;
@@ -250,18 +302,20 @@ function createReceiver(session, self, emit, current, options = {}) {
     const peer = { chatType: 2, peerUid: str(input.peerUid || groupId) };
     const msgId = str(input.msgId);
     let forwarded;
-    let images;
+    let media = {};
     if (isWatched(groupId)) {
-      if (opts.forwards) for (const element of input.elements.filter(item => item?.elementType === 16)) {
-        try { forwarded = [...(forwarded ?? []), ...await forwardLines(peer, msgId, msgId, 0, { left: FORWARD_LIMIT })]; }
-        catch (error) { report('msg/forward', error); }
-      }
-      if (opts.images && !fromSelf) for (const element of input.elements.filter(item => item?.elementType === 2)) {
-        try {
-          const path = await downloadImage(peer, msgId, element);
-          if (path) images = [...(images ?? []), { path, name: str(element.picElement?.fileName) }];
-        } catch (error) { report('msg/image', error); }
-      }
+      // Own messages are normally not saved (ignoreSelf), so their photos and files are not fetched.
+      const budget = fromSelf ? null : { left: MEDIA_PER_MESSAGE };
+      const [, attached] = await Promise.all([
+        (async () => {
+          if (opts.forwards) for (const element of input.elements.filter(item => item?.elementType === 16)) {
+            try { forwarded = [...(forwarded ?? []), ...await forwardLines(peer, msgId, msgId, 0, { left: FORWARD_LIMIT }, budget && { left: MEDIA_PER_MESSAGE, forward: true })]; }
+            catch (error) { report('msg/forward', error); }
+          }
+        })(),
+        budget ? mediaOf(peer, msgId, input.elements, budget) : {},
+      ]);
+      media = attached;
       if (!current()) return;
     }
     return {
@@ -276,7 +330,7 @@ function createReceiver(session, self, emit, current, options = {}) {
       from_self: fromSelf,
       syncing: duringSync,
       ...(forwarded?.length ? { forwarded } : {}),
-      ...(images?.length ? { images } : {}),
+      ...media,
     };
   }
 
@@ -314,9 +368,12 @@ function createReceiver(session, self, emit, current, options = {}) {
         for (const feed of await fetchNotices(groupId)) {
           const text = decodeEntities(feed?.msg?.text).slice(0, MAX_TEXT);
           if (!feed?.feedId || !text) continue;
+          // Announcement pictures are public images addressed by id; the host downloads them (no ticket needed).
+          const pics = Array.isArray(feed.msg?.pics) ? feed.msg.pics : [];
+          const pictureIds = opts.images ? pics.map(pic => str(pic?.id)).filter(id => /^[\w.~%-]{1,300}$/.test(id)).slice(0, NOTICE_PICS) : [];
           emit({ type: 'group_notice', self_id: self.uin, group: { id: groupId, name: groupNames.get(groupId) || '' },
             notice: { id: str(feed.feedId), time: Number(feed.publishTime) || 0, sender_id: validUin(feed.uin) ? str(feed.uin) : '', text,
-              images: Array.isArray(feed.msg?.pics) ? feed.msg.pics.length : 0 } });
+              images: pics.length, ...(pictureIds.length ? { pics: pictureIds } : {}) } });
         }
       } catch (error) { report(`group/notice ${groupId}`, error); }
       await new Promise(resolve => later(resolve, opts.noticeGapMs));
@@ -371,7 +428,7 @@ function createReceiver(session, self, emit, current, options = {}) {
   // A new watch list takes effect for the next message and the next announcement poll.
   receive.setOptions = next => {
     if (Array.isArray(next.watch)) { watched.clear(); for (const id of next.watch) watched.add(String(id)); }
-    for (const key of ['forwards', 'images', 'imageMinBytes', 'noticePollMinutes']) if (key in next) opts[key] = next[key];
+    for (const key of ['forwards', 'images', 'imageMinBytes', 'files', 'fileMaxBytes', 'noticePollMinutes']) if (key in next) opts[key] = next[key];
   };
   return receive;
 }

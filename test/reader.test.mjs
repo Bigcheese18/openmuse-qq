@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { readNew, renderText } from '../src/reader.mjs';
+import { readNew, renderText, withFileText } from '../src/reader.mjs';
 
 const NOW = Date.parse('2026-11-28T10:00:00+08:00');
 const group = { id: '123456789', name: '模电课程群' };
@@ -76,4 +76,55 @@ test('text form: one readable line per record with ids, forwards and images inde
   const json = JSON.parse(execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0',
     '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' }));
   assert.equal(json.count, 4);
+});
+
+test('files come with their text: an excerpt in the text form, the full text next to the file; paths in full with a data directory', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'omq-reader-files-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'messages'));
+  mkdirSync(join(dir, 'files', '2026-11-28'), { recursive: true });
+  const long = `实验三要求：${'按模板写报告，'.repeat(60)}周五前交。`;
+  writeFileSync(join(dir, 'files', '2026-11-28', '123456789_6_1_要求.html'), `<p>${long}</p>`);
+  writeFileSync(join(dir, 'files', '2026-11-28', '123456789_6_2_名单.txt'), '张三\n李四');
+  writeFileSync(join(dir, 'files', '2026-11-28', '123456789_7_f1_1_课件.zip'), 'PK');
+  writeFileSync(join(dir, 'messages', '2026-11-28.jsonl'), [
+    line(msg(6, '2026-11-28T09:05:00+08:00', '[文件:要求.html][文件:名单.txt][文件:录屏.mp4]', { files: [
+      { name: '要求.html', size: 2048, path: 'files/2026-11-28/123456789_6_1_要求.html' },
+      { name: '名单.txt', size: 13, path: 'files/2026-11-28/123456789_6_2_名单.txt' },
+      { name: '录屏.mp4', size: 52428800, skipped: 'too_large' },
+    ] })),
+    line(msg(7, '2026-11-28T09:06:00+08:00', '[合并转发]', { forwarded: [{ sender: '辅导员', time: null, text: '[图片][文件:课件.zip]',
+      images: ['images/2026-11-28/123456789_7_f1_1.jpg'], files: [{ name: '课件.zip', size: 2, path: 'files/2026-11-28/123456789_7_f1_1_课件.zip' }] }] })),
+  ].join(''));
+  const { lines } = readNew(dir, { since: '2026-11-28:0' });
+  const [posted, forward] = withFileText(lines, dir);
+  assert.equal(posted.files[0].textFile, 'files/2026-11-28/123456789_6_1_要求.html.txt');
+  assert.equal(posted.files[0].chars, long.length);
+  assert.equal(posted.files[0].excerpt, `${long.slice(0, 300)}…`);
+  assert.equal(readFileSync(join(dir, posted.files[0].textFile), 'utf8'), `${long}\n`);
+  assert.deepEqual(posted.files[1], { name: '名单.txt', size: 13, path: 'files/2026-11-28/123456789_6_2_名单.txt',
+    textFile: 'files/2026-11-28/123456789_6_2_名单.txt', chars: 5, excerpt: '张三 李四' });
+  assert.equal(posted.files[2].textFile, undefined);
+  assert.match(forward.forwarded[0].files[0].textError, /\.zip文件不提取文字/);
+  assert.equal(renderText([posted, forward], { dir: '/srv/qq/data' }), [
+    '[11-28 09:05] 模电课程群 | 张三: [文件:要求.html][文件:名单.txt][文件:录屏.mp4]〔123456789:6〕',
+    '    ↳ 文件 要求.html（2 KB） /srv/qq/data/files/2026-11-28/123456789_6_1_要求.html',
+    `      内容（${long.length} 字，全文 /srv/qq/data/files/2026-11-28/123456789_6_1_要求.html.txt）：${long.slice(0, 300)}…`,
+    '    ↳ 文件 名单.txt（13 B） /srv/qq/data/files/2026-11-28/123456789_6_2_名单.txt',
+    '      内容（5 字）：张三 李四',
+    '    ↳ 文件 录屏.mp4（50.0 MB，超过下载上限，没有下载）',
+    '[11-28 09:06] 模电课程群 | 张三: [合并转发]〔123456789:7〕',
+    '    ↳ 转发 辅导员: [图片][文件:课件.zip]',
+    '        ↳ 图片 /srv/qq/data/images/2026-11-28/123456789_7_f1_1.jpg',
+    '        ↳ 文件 课件.zip（2 B） /srv/qq/data/files/2026-11-28/123456789_7_f1_1_课件.zip',
+    '          内容：.zip文件不提取文字，需要时直接打开',
+  ].join('\n'));
+  // The CLI does the same, with this machine's data directory, and says where that is in the JSON form.
+  const out = execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0', '--text',
+    '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' });
+  assert.ok(out.includes(`    ↳ 文件 名单.txt（13 B） ${join(dir, 'files/2026-11-28/123456789_6_2_名单.txt')}\n      内容（5 字）：张三 李四\n`));
+  const json = JSON.parse(execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0',
+    '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' }));
+  assert.equal(json.dir, dir);
+  assert.equal(json.lines[0].files[1].excerpt, '张三 李四');
 });

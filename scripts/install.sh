@@ -23,7 +23,8 @@ export DEBIAN_FRONTEND=noninteractive
 $SUDO apt-get update
 # Debian 13 / Ubuntu 24.04 and later renamed several libraries with a t64 suffix: take whichever name exists.
 pick() { for name in "$@"; do if apt-cache show "$name" >/dev/null 2>&1; then echo "$name"; return; fi; done; }
-PKGS=(ca-certificates cmake g++ make xvfb x11vnc xauth dbus procps fonts-wqy-zenhei xdg-utils
+# poppler-utils and catdoc read the text of PDF and old Office files posted in groups (src/extract.mjs).
+PKGS=(ca-certificates cmake g++ make xvfb x11vnc xauth dbus procps fonts-wqy-zenhei xdg-utils poppler-utils catdoc
       libgbm1 libnss3 libnspr4 libxss1 libxtst6 libnotify4 libsecret-1-0 libdrm2 libxkbcommon0 libxcomposite1
       libxdamage1 libxrandr2 libxshmfence1 libuuid1)
 for alternatives in "libasound2t64 libasound2" "libgtk-3-0t64 libgtk-3-0" "libatk-bridge2.0-0t64 libatk-bridge2.0-0" \

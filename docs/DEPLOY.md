@@ -8,6 +8,7 @@
 - 一台 Linux 机器（x64 或 arm64）。脚本安装方式要求 Debian / Ubuntu；Docker 方式要求 Docker 和 Compose v2.24 以上。
 - Node.js 22 或更高版本（Docker 方式不需要在宿主机上安装）。
 - 一个 QQ 号，建议用小号：非官方挂接有被限制或封禁的风险。同一个号同一时间只能登录一个电脑端。
+- 磁盘：图片和群文件保留 `keepDays`（默认 30）天，单个文件最大 `fileMaxMB`（默认 30 MB）。文件多的群建议预留几 GB。
 - 能扫码的人：二维码显示在屏幕上之后，必须用**手机 QQ 的摄像头对着屏幕扫**。扫保存下来的图片、长按识别都会被 QQ 拒绝。二维码大约 2 分钟过期，过期后重新刷新。
 
 ### 选择机器
@@ -44,11 +45,12 @@ OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
 scripts/install.sh
 ```
 
-脚本会安装系统依赖（自动选择 Debian 13 / Ubuntu 24.04 以后改名的 `t64` 库），把 Linux QQ 下载安装到 `/opt/QQ`（已安装则跳过），编译原生引导器，最后运行一次 `doctor`。需要 root 或 sudo。
+脚本会安装系统依赖（自动选择 Debian 13 / Ubuntu 24.04 以后改名的 `t64` 库；包括读取 PDF 和旧版 Office 文件文字用的 `poppler-utils`、`catdoc`），把 Linux QQ 下载安装到 `/opt/QQ`（已安装则跳过），编译原生引导器，最后运行一次 `doctor`。需要 root 或 sudo。
 
 - 自动下载 QQ 失败时，指定一个能下载的安装包：`QQ_DEB_URL=https://…/linuxqq.deb scripts/install.sh`。
 - QQ 已经装好时跳过下载：`SKIP_QQ=1 scripts/install.sh`。
 - 机器需要通过 `HTTPS_PROXY` 上网时，脚本下载 QQ 也会走这个代理。
+- 可选：装了 LibreOffice 时，旧格式的 `.doc` `.xls` `.ppt` 改用它转换后提取，结果更准（`apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress`，约 300 MB）。`doctor` 输出的 `fileText` 列出了哪些工具可用。
 
 首次启动时打开 VNC 扫码：
 
@@ -93,7 +95,7 @@ node src/main.mjs watch 123456789 987654321
 - 程序正在运行时立即切换到新名单，不重启 QQ，因此不会停在登录界面。
 - Docker 方式在命令前加 `docker compose exec openmuse-qq`。
 
-只有读取名单里的群会保存消息、展开转发、下载图片和拉取群公告；其他群只在 `groups.json` 里记录群名和消息数。
+只有读取名单里的群会保存消息、展开转发、下载图片和文件、拉取群公告；其他群只在 `groups.json` 里记录群名和消息数。
 
 ## 6. 常驻运行
 
@@ -119,8 +121,11 @@ setsid nohup bash -c 'while :; do scripts/run.sh; code=$?; { [ "$code" = 0 ] || 
 - [ ] `data/status.json` 的 `state` 为 `online`。
 - [ ] `node src/main.mjs new --text` 列出刚才的几条消息，最后一行是 `# cursor=…`；带上这个游标再读一次，没有重复。
 - [ ] 合并转发：转发一段含「作业」的聊天记录，这条消息带有 `forwarded`，`todos.json` 新增 `…#1` 形式的待办。
-- [ ] 图片：发一张截图（不是表情包），`data/images/<今天>/` 里有这张图，消息带有 `images`。
-- [ ] 群公告：启动 20 秒后拉取一次，之后每 30 分钟一次；最近 14 天的公告以 `"kind":"notice"` 出现在 jsonl 里，日志出现 `群公告 [...]`。
+- [ ] 图片：发一张截图（不是表情包），`data/images/<今天>/` 里有这张图，消息带有 `images`，`new --text` 给出它的完整路径。
+- [ ] 合并转发里的图片：转发一段带截图的聊天记录，`forwarded` 里那一条带有 `images`。如果日志出现 `消息处理出错（msg/image）`，说明这个 QQ 版本不能这样下载转发里的图片，请把这行日志附在问题里。
+- [ ] 文件：在群里发一个 Word 文件和一个 PDF。`data/files/<今天>/` 里有这两个文件，消息带有 `files`；`new --text` 在文件下面给出「内容」一行，文件旁边生成了 `.txt`。
+- [ ] 大文件：发一个超过 30 MB 的文件，`files` 里这一项是 `"skipped": "too_large"`，没有下载。
+- [ ] 群公告：启动 20 秒后拉取一次，之后每 30 分钟一次；最近 14 天的公告以 `"kind":"notice"` 出现在 jsonl 里，日志出现 `群公告 [...]`。带图片的公告有 `images`，图片能打开（日志里有 `群公告图片没能下载` 时附上这行）。
 - [ ] 撤回：发一条「测试 作业 明天交」再撤回，jsonl 多一行 `"kind":"recall"`，`todos.json` 里对应的待办带上 `recalled_at`。
 - [ ] `node src/main.mjs watch` 改一次名单，日志和 `status.json` 的 `watching` 随即变化，QQ 没有重启。
 - [ ] 连续运行 30 到 60 分钟，对照手机检查一个活跃的群：消息没有缺漏，也没有重复。
@@ -144,9 +149,11 @@ git pull
 - **提示 `QQ 已在运行`**：上一个 QQ 进程没有退出，用 `pgrep -ax qq` 找到并停止。
 - **`todos.json` 没有新增**：用 `OPENMUSE_VERBOSE=1` 启动，看消息有没有进来。`data/messages/` 里有消息但没有待办，说明没有命中关键词（`src/todo-rules.mjs`）；用 `new` 读取全部消息的方式不受关键词影响。
 - **QQ 版本提示未经验证**：先运行 `node src/main.mjs doctor`，或直接试运行；有问题时换一个 QQ 版本。
+- **文件的「内容」提示要先安装某个工具**：PDF 需要 `poppler-utils`，旧版 Office 文件需要 `catdoc`（或 LibreOffice）。装好后再读一次就有了。
+- **文件显示「没能下载」**：看日志里 `消息处理出错（msg/file）` 那一行；文件超过 `fileMaxMB` 时显示「超过下载上限」。
 
 ## 10. 已知限制
 
 - 非官方项目，账号有被限制或封禁的风险，建议使用小号，风险自负。
-- 图片只保存文件；语音只有 QQ 提供转写时才有文字；视频只显示占位；群公告最多延迟 30 分钟；撤回只做标记，不删除。
+- 图片只保存文件，图里的字由 AI 助手看图识别；文件里只有压缩包、视频和扫描件没有文字；语音只有 QQ 提供转写时才有文字；视频不下载；群公告最多延迟 30 分钟；撤回只做标记，不删除。
 - 本项目新写的消息处理部分还没有在真实账号上运行过，见 README 的「项目状态」。

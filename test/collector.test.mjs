@@ -279,10 +279,73 @@ test('forwards, images, announcements and recalls end up in the files Muse reads
   assert.deepEqual(pairs(JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'))), pairs(written));
 });
 
-test('prune also removes old image folders', t => {
+test('prune also removes old image and file folders', t => {
   const dir = tempDir(t);
   const outbox = createOutbox(dir, { timeZone: 'Asia/Shanghai', keepDays: 30, now: () => NOW });
-  for (const day of ['2026-10-01', '2026-11-27']) { mkdirSync(join(dir, 'images', day), { recursive: true }); writeFileSync(join(dir, 'images', day, 'a.jpg'), 'x'); }
-  assert.deepEqual(outbox.prune(), ['images/2026-10-01']);
+  for (const media of ['images', 'files']) for (const day of ['2026-10-01', '2026-11-27']) {
+    mkdirSync(join(dir, media, day), { recursive: true });
+    writeFileSync(join(dir, media, day, 'a.jpg'), 'x');
+  }
+  assert.deepEqual(outbox.prune(), ['images/2026-10-01', 'files/2026-10-01']);
   assert.deepEqual(readdirSync(join(dir, 'images')), ['2026-11-27']);
+  assert.deepEqual(readdirSync(join(dir, 'files')), ['2026-11-27']);
+});
+
+test('files and the photos and files of forwards are kept under the data directory; announcement pictures are downloaded', async t => {
+  const dir = tempDir(t);
+  const config = validateConfig({ groups: [123456] }, {});
+  const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
+  const warnings = [];
+  const fetched = [];
+  const fetchPicture = async urls => {
+    fetched.push(urls);
+    if (urls[0].includes('/bad/')) throw new Error('HTTP 404');
+    return { bytes: Buffer.from('png bytes'), ext: '.png' };
+  };
+  const collector = createCollector({ config, outbox, log: { ...quiet, warn: m => warnings.push(m) }, now: () => NOW, fetchPicture });
+  const doc = join(dir, 'qq-cache.docx');
+  const pic = join(dir, 'qq-pic.jpg');
+  writeFileSync(doc, 'docx bytes');
+  writeFileSync(pic, 'jpeg bytes');
+  const sec = Math.floor(NOW / 1000);
+  const posted = message('[文件:实验/三.docx][文件:课件.zip]', { files: [{ name: '实验/三.docx', size: 10, path: doc }, { name: '课件.zip', size: 5e7, skipped: 'too_large' }] });
+  const forward = message('[合并转发]', { forwarded: [
+    { sender: '辅导员', time: 0, text: '见图[图片]', images: [{ path: pic, name: 'x.jpg' }] },
+    { sender: '辅导员', time: 0, text: '[文件:安排.pdf]', files: [{ name: '安排.pdf', size: 3, path: join(dir, 'gone.pdf') }] },
+  ] });
+  collector.handle(posted);
+  collector.handle(forward);
+  collector.handle({ type: 'group_notice', group: { id: '123456', name: '模电课程群' }, notice: { id: 'f/2', time: sec - 60, sender_id: '', text: '见附图', images: 2, pics: ['p1', 'bad'] } });
+  await collector.close();
+
+  const [savedPost, savedForward, notice] = lines(join(dir, 'messages', '2026-11-28.jsonl'));
+  assert.deepEqual(savedPost.files, [
+    { name: '实验/三.docx', size: 10, path: `files/2026-11-28/123456_${posted.msg.id}_1_实验_三.docx` },
+    { name: '课件.zip', size: 5e7, skipped: 'too_large' },
+  ]);
+  assert.equal(readFileSync(join(dir, savedPost.files[0].path), 'utf8'), 'docx bytes');
+  assert.deepEqual(savedForward.forwarded, [
+    { sender: '辅导员', time: null, text: '见图[图片]', images: [`images/2026-11-28/123456_${forward.msg.id}_f1_1.jpg`] },
+    { sender: '辅导员', time: null, text: '[文件:安排.pdf]', files: [{ name: '安排.pdf', size: 3, skipped: 'failed' }] },
+  ]);
+  assert.equal(readFileSync(join(dir, savedForward.forwarded[0].images[0]), 'utf8'), 'jpeg bytes');
+  assert.deepEqual([notice.kind, notice.imageCount, notice.images], ['notice', 2, ['images/2026-11-28/123456_notice_f_2_1.png']]);
+  assert.equal(readFileSync(join(dir, notice.images[0]), 'utf8'), 'png bytes');
+  assert.deepEqual(fetched.map(urls => urls[0]), ['https://gdynamic.qpic.cn/gdynamic/p1/0', 'https://gdynamic.qpic.cn/gdynamic/bad/0']);
+  assert.deepEqual(warnings.map(w => w.slice(0, 5)), ['文件没能保', '群公告图片']);
+});
+
+test('announcement picture download: the first address that answers with an image, within the size limit', async () => {
+  const { downloadPicture } = await import('../src/media.mjs');
+  const answers = {
+    'https://a/0': new Response('not found', { status: 404 }),
+    'https://a/1': new Response('<html>', { headers: { 'content-type': 'text/html' } }),
+    'https://a/2': new Response(Buffer.from('png'), { headers: { 'content-type': 'image/png' } }),
+  };
+  const fetchImpl = async url => answers[url];
+  const picture = await downloadPicture(['https://a/0', 'https://a/1', 'https://a/2'], { fetchImpl });
+  assert.deepEqual([picture.bytes.toString(), picture.ext], ['png', '.png']);
+  await assert.rejects(downloadPicture(['https://a/0', 'https://a/1'], { fetchImpl }), /不是图片/);
+  const big = async () => new Response(Buffer.alloc(10), { headers: { 'content-type': 'image/jpeg' } });
+  await assert.rejects(downloadPicture(['https://a/3'], { fetchImpl: big, maxBytes: 5 }), /太大/);
 });

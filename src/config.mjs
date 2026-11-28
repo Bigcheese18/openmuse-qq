@@ -14,13 +14,16 @@ export const defaults = {
   // Offline sync replays missed messages when QQ starts; older than this are skipped.
   // 24 hours covers a machine that sleeps on a schedule and catches up when it wakes.
   maxAgeMinutes: 1440,
-  // messages/*.jsonl and images/<day>/ older than this many days are deleted.
+  // messages/*.jsonl, images/<day>/ and files/<day>/ older than this many days are deleted.
   keepDays: 30,
-  // Extra work for watched groups only: expand merged forwards, download photos (not stickers, not under imageMinKB)
-  // for Muse to look at, and poll group announcements every noticePollMinutes (0 = off).
+  // Extra work for watched groups only: expand merged forwards; download photos (not stickers, not under imageMinKB),
+  // announcement pictures and files (up to fileMaxMB each) for Muse to look at and read;
+  // poll group announcements every noticePollMinutes (0 = off).
   expandForwards: true,
   downloadImages: true,
-  imageMinKB: 20,
+  imageMinKB: 10,
+  downloadFiles: true,
+  fileMaxMB: 30,
   noticePollMinutes: 30,
   // Announcements published longer ago than this are not recorded (the first poll returns the latest 20).
   noticeMaxAgeDays: 14,
@@ -68,6 +71,8 @@ export function validateConfig(raw = {}, env = process.env) {
     expandForwards: bool(raw.expandForwards ?? defaults.expandForwards, 'expandForwards'),
     downloadImages: bool(raw.downloadImages ?? defaults.downloadImages, 'downloadImages'),
     imageMinKB: int(raw.imageMinKB ?? defaults.imageMinKB, 'imageMinKB', 0, 100 * 1024),
+    downloadFiles: bool(raw.downloadFiles ?? defaults.downloadFiles, 'downloadFiles'),
+    fileMaxMB: int(raw.fileMaxMB ?? defaults.fileMaxMB, 'fileMaxMB', 1, 2048),
     noticePollMinutes: int(raw.noticePollMinutes ?? defaults.noticePollMinutes, 'noticePollMinutes', 0, 24 * 60),
     noticeMaxAgeDays: int(raw.noticeMaxAgeDays ?? defaults.noticeMaxAgeDays, 'noticeMaxAgeDays', 1, 3650),
     batch: {

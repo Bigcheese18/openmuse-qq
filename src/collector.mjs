@@ -1,7 +1,8 @@
 // Events from QQ → filtered (watched groups, own messages, age, duplicates) →
-//   messages/*.jsonl (messages, announcements, recalls), images/<day>/, todos.json (keyword-matched notices),
+//   messages/*.jsonl (messages, announcements, recalls), images/<day>/, files/<day>/, todos.json (keyword-matched notices),
 //   groups.json, status.json, and an optional webhook push batched per group.
 import { createBatcher } from './batcher.mjs';
+import { downloadPicture, noticePictureUrls } from './media.mjs';
 import { isoInZone } from './outbox.mjs';
 import { isNotice, todoFrom } from './todo-rules.mjs';
 
@@ -29,8 +30,11 @@ export function todosForRecord(record, config) {
   return todos;
 }
 
-export function createCollector({ config: initialConfig, outbox, todos = null, webhook = null, log, now = () => Date.now() }) {
+export function createCollector({ config: initialConfig, outbox, todos = null, webhook = null, log, now = () => Date.now(),
+  fetchPicture = downloadPicture }) {
   let config = initialConfig;
+  // Announcements waiting for their pictures; close() waits for them.
+  const tasks = new Set();
   // The time zone and batching are fixed for the life of the process; the group list can change (reconfigure).
   const tz = config.timezone;
   let watched = config.groups.length ? new Set(config.groups) : null;
@@ -112,11 +116,22 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     if (!group.watched || (event.from_self && config.ignoreSelf)) return;
     if (now() - ms > config.maxAgeMinutes * 60000) return;
 
-    const images = [];
-    for (const [index, image] of (event.images ?? []).entries()) {
-      try { images.push(outbox.copyImage(image.path, ms, `${groupId}_${event.msg.id}_${index + 1}`)); }
-      catch (error) { log.warn(`图片没能保存（${groupId}:${event.msg.id}）：${error.message}`); }
-    }
+    // QQ's copies live in its own cache: keep ours under the data directory, named after the message.
+    const media = (item, prefix) => {
+      const images = [];
+      for (const [index, image] of (item.images ?? []).entries()) {
+        try { images.push(outbox.copyImage(image.path, ms, `${prefix}_${index + 1}`)); }
+        catch (error) { log.warn(`图片没能保存（${key}）：${error.message}`); }
+      }
+      const files = (item.files ?? []).map((file, index) => {
+        const entry = { name: file.name, size: file.size };
+        if (!file.path) return { ...entry, skipped: file.skipped || 'failed' };
+        try { return { ...entry, path: outbox.copyFile(file.path, ms, `${prefix}_${index + 1}`, file.name) }; }
+        catch (error) { log.warn(`文件没能保存（${key}）：${error.message}`); return { ...entry, skipped: 'failed' }; }
+      });
+      return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) };
+    };
+    const base = `${groupId}_${event.msg.id}`;
     const record = {
       id: key,
       time: isoInZone(ms, tz),
@@ -126,8 +141,9 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
       atMe: event.at_me,
       atAll: event.at_all,
       ...(event.from_self ? { fromSelf: true } : {}),
-      ...(event.forwarded?.length ? { forwarded: event.forwarded.map(item => ({ sender: item.sender, time: item.time ? isoInZone(item.time * 1000, tz) : null, text: item.text })) } : {}),
-      ...(images.length ? { images } : {}),
+      ...(event.forwarded?.length ? { forwarded: event.forwarded.map((item, index) => ({ sender: item.sender,
+        time: item.time ? isoInZone(item.time * 1000, tz) : null, text: item.text, ...media(item, `${base}_f${index + 1}`) })) } : {}),
+      ...media(event, base),
     };
     status.savedSinceStart += 1;
     save(record, ms);
@@ -143,7 +159,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     if (now() - ms > config.noticeMaxAgeDays * 86400000) return;
     const group = groupEntry(groupId);
     group.name = event.group.name || group.name;
-    save({
+    const record = {
       kind: 'notice',
       id: key,
       time: isoInZone(ms, tz),
@@ -151,8 +167,23 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
       sender: { id: event.notice.sender_id, name: '群公告' },
       text: event.notice.text,
       ...(event.notice.images ? { imageCount: event.notice.images } : {}),
-    }, ms);
-    log.info(`群公告 [${group.name || groupId}] ${event.notice.text.slice(0, 60)}`);
+    };
+    const done = images => {
+      save({ ...record, ...(images.length ? { images } : {}) }, ms);
+      log.info(`群公告 [${group.name || groupId}] ${event.notice.text.slice(0, 60)}`);
+    };
+    const pics = config.downloadImages && Array.isArray(event.notice.pics) ? event.notice.pics : [];
+    if (!pics.length) { done([]); return; }
+    // The line is written once its pictures are in (or have failed), so a reader never sees it without them.
+    const task = (async () => {
+      const images = [];
+      for (const [index, id] of pics.entries()) {
+        try { images.push(outbox.writeImage(await fetchPicture(noticePictureUrls(id)), ms, `${groupId}_notice_${String(event.notice.id).replace(/[^\w-]/g, '_').slice(0, 40)}_${index + 1}`)); }
+        catch (error) { log.warn(`群公告图片没能下载（${key} 第 ${index + 1} 张）：${error.message}`); }
+      }
+      done(images);
+    })().catch(error => log.error(`群公告没能保存（${key}）：${error.message}`)).finally(() => tasks.delete(task));
+    tasks.add(task);
   }
 
   function handleRecall(event) {
@@ -190,6 +221,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     reconfigure,
     get pending() { return batcher?.pending ?? 0; },
     async close(finalState = 'stopped') {
+      await Promise.allSettled([...tasks]);
       await batcher?.flushAll();
       outbox.flush();
       setState(finalState);

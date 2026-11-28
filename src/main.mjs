@@ -13,7 +13,7 @@ import { createOutbox, dayInZone, writeJson } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
 import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
-import { readNew, renderText } from './reader.mjs';
+import { readNew, renderText, withFileText } from './reader.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -49,7 +49,8 @@ function checkQQ(config) {
 
 // What the in-QQ receiver fetches, and for which groups (empty list = all).
 const receiverOptions = config => ({ watch: config.groups, forwards: config.expandForwards, images: config.downloadImages,
-  imageMinBytes: config.imageMinKB * 1024, noticePollMinutes: config.noticePollMinutes });
+  imageMinBytes: config.imageMinKB * 1024, files: config.downloadFiles, fileMaxBytes: config.fileMaxMB * 1024 * 1024,
+  noticePollMinutes: config.noticePollMinutes });
 
 async function start(config) {
   const qq = checkQQ(config);
@@ -187,6 +188,7 @@ function replay(config, days) {
 }
 
 // `new`: what Muse reads at each sync. JSON by default; --text gives one readable line per message and the cursor last.
+// Files come with the text inside them (extracted once, kept next to the file as <file>.txt).
 function printNew(config) {
   const number = (value, name, min, max) => {
     const n = Number(value);
@@ -195,11 +197,14 @@ function printNew(config) {
   };
   const result = readNew(dataDir, { since: values.since, hours: number(values.hours, 'hours', 1, 24 * 3650),
     limit: number(values.limit, 'limit', 1, 100000), timeZone: config.timezone });
-  if (!values.text) { console.log(JSON.stringify(result)); return; }
-  if (result.lines.length) console.log(renderText(result.lines));
+  result.lines = withFileText(result.lines, dataDir);
+  if (!values.text) { console.log(JSON.stringify({ ...result, dir: dataDir })); return; }
+  if (result.lines.length) console.log(renderText(result.lines, { dir: dataDir }));
   if (result.gap) console.log('# 注意：游标指向的文件已过期删除，从现存最早的文件读起，中间可能漏了消息');
   console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}`);
 }
+
+const onPath = command => (process.env.PATH ?? '').split(':').some(dir => dir && existsSync(join(dir, command)));
 
 // Is `pid` an `openmuse-qq start` of ours (and not some other process that reused the number)?
 function runningStart(pid) {
@@ -251,8 +256,8 @@ function watchGroups(config, ids) {
 }
 
 const usage = `用法: openmuse-qq <命令>
-  start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl，通知类消息记到 <数据目录>/todos.json
-  new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
+  start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl（图片、文件在 images/、files/），通知类消息记到 <数据目录>/todos.json
+  new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、文件及其文字、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
                  每次最多 --limit 条（默认 500），more=true 时带上新游标再读
   groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
   watch [群号…]  设定读取哪些群（列出全部要读的群号；--all 读所有群；不带参数显示当前名单），正在运行时立即生效
@@ -269,7 +274,9 @@ try {
     try { qq = checkQQ(config); } catch (error) { qq = { error: error.message }; }
     console.log(JSON.stringify({ platform: process.platform, arch: process.arch, node: process.version, qq, native: probeNative(projectDir),
       qqRunning: isQQProcessRunning(), groups: config.groups.length ? config.groups : 'all', timezone: config.timezone,
-      keepDays: config.keepDays, webhook: Boolean(config.webhook.url), dataDir }, null, 2));
+      keepDays: config.keepDays, webhook: Boolean(config.webhook.url), dataDir,
+      // What reads the text of PDF and old Office files (Word/Excel/PowerPoint zip files need nothing).
+      fileText: Object.fromEntries(['pdftotext', 'catdoc', 'xls2csv', 'catppt', 'soffice'].map(tool => [tool, onPath(tool)])) }, null, 2));
   } else if (command === 'groups') printGroups();
   else if (command === 'new') printNew(config);
   else if (command === 'watch') watchGroups(config, positionals.slice(1));

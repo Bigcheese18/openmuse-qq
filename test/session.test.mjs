@@ -73,6 +73,8 @@ test('group messages become text events; private chats and gray tips are ignored
     type: 'group_message', self_id: '10001', group: { id: '123456', name: '项目群' },
     sender: { id: '20002', uid: 'u_alice', name: 'Alice' }, msg: { id: '7300000000000000001', seq: '88', time: 1764230400 },
     text: '[回复:周报模板在群文件] @我自己 周五前交[图片][文件:周报.docx]', at_me: true, at_all: false, from_self: false, syncing: false,
+    // This fake QQ cannot download anything: the file is still listed, marked as not downloaded.
+    files: [{ name: '周报.docx', size: 0, skipped: 'failed' }],
   });
   assert.equal(messages[1].at_all, true);
   assert.equal(JSON.stringify(events).includes('login-ticket'), false);

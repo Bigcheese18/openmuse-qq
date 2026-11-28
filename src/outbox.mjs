@@ -1,7 +1,9 @@
 // What Muse reads, all under the data directory:
 //   messages/YYYY-MM-DD.jsonl  one group message per line, appended as it arrives (date in the configured time zone);
 //                              announcements ("kind": "notice") and recalls ("kind": "recall") are lines too
-//   images/YYYY-MM-DD/         photos from watched groups, named <group>_<message>_<n>, for Muse to look at
+//   images/YYYY-MM-DD/         photos from watched groups (<group>_<message>_<n>) and announcement pictures, for Muse to look at
+//   files/YYYY-MM-DD/          files posted in watched groups, <group>_<message>_<n>_<original name>; `new` puts the
+//                              text it extracts next to each one as <file>.txt
 //   groups.json                every group seen, watched or not, with its message count and last activity
 //   status.json                whether QQ is online, which account, when the last message came in
 //   state.json                 internal: ids of messages already written, so a restart never writes one twice
@@ -10,6 +12,16 @@ import { randomBytes } from 'node:crypto';
 import { extname, join } from 'node:path';
 
 const SEEN_LIMIT = 50000;
+const MEDIA_DIRS = ['images', 'files'];
+
+// A file name that is safe on disk and still recognisable: no path separators or control characters, at most
+// 60 characters before the extension (a Chinese character is 3 bytes; names stay well under the 255-byte limit).
+export function safeFileName(name) {
+  const clean = String(name ?? '').replace(/[\/\\:*?"<>|\x00-\x1f\x7f]/g, '_').replace(/^[.\s]+/, '').trim() || '未命名';
+  const ext = extname(clean).length <= 12 ? extname(clean) : '';
+  const base = clean.slice(0, clean.length - ext.length);
+  return base.length > 60 ? base.slice(0, 60) + ext : clean;
+}
 
 function zoned(ms, timeZone) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -64,7 +76,23 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
       copyFileSync(source, join(dir, relative), constants.COPYFILE_FICLONE);
       return relative;
     },
-    // Deletes day files and image folders older than keepDays (by the date in their name).
+    // Writes downloaded picture bytes (announcement pictures) into images/<day>/.
+    writeImage({ bytes, ext }, ms, baseName) {
+      const day = dayInZone(ms, timeZone);
+      const relative = `images/${day}/${baseName}${/^\.[a-z0-9]{1,5}$/.test(ext ?? '') ? ext : '.jpg'}`;
+      mkdirSync(join(dir, 'images', day), { recursive: true });
+      writeFileSync(join(dir, relative), bytes);
+      return relative;
+    },
+    // Copies a file posted in a group into files/<day>/, keeping its original name after the message id.
+    copyFile(source, ms, baseName, name) {
+      const day = dayInZone(ms, timeZone);
+      const relative = `files/${day}/${baseName}_${safeFileName(name)}`;
+      mkdirSync(join(dir, 'files', day), { recursive: true });
+      copyFileSync(source, join(dir, relative), constants.COPYFILE_FICLONE);
+      return relative;
+    },
+    // Deletes day files, and image and file folders, older than keepDays (by the date in their name).
     prune() {
       const cutoff = dayInZone(now() - keepDays * 86400000, timeZone);
       const removed = [];
@@ -72,10 +100,12 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
         const day = name.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/)?.[1];
         if (day && day < cutoff) { rmSync(join(messagesDir, name), { force: true }); removed.push(name); }
       }
-      let imageDays = [];
-      try { imageDays = readdirSync(join(dir, 'images')); } catch { /* none yet */ }
-      for (const name of imageDays) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(name) && name < cutoff) { rmSync(join(dir, 'images', name), { recursive: true, force: true }); removed.push(`images/${name}`); }
+      for (const media of MEDIA_DIRS) {
+        let days = [];
+        try { days = readdirSync(join(dir, media)); } catch { /* none yet */ }
+        for (const name of days) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(name) && name < cutoff) { rmSync(join(dir, media, name), { recursive: true, force: true }); removed.push(`${media}/${name}`); }
+        }
       }
       return removed;
     },

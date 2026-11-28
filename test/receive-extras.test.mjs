@@ -1,4 +1,4 @@
-// The in-QQ receiver's network work: merged forwards, image downloads, announcements, recalls (all on a mock QQ session).
+// The in-QQ receiver's network work: merged forwards, photo and file downloads, announcements, recalls (all on a mock QQ session).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const OTHER = '999999';
 const T = content => ({ elementType: 1, textElement: { content, atType: 0 } });
 
 function mockQQ(t, { bulletin } = {}) {
-  const calls = { multi: [], download: [], bulletin: [], pskey: 0 };
+  const calls = { multi: [], download: [], downloadParams: [], bulletin: [], pskey: 0 };
   const listeners = { msg: [], group: [] };
   const dir = mkdtempSync(join(tmpdir(), 'omq-media-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -32,7 +32,9 @@ function mockQQ(t, { bulletin } = {}) {
     },
     async downloadRichMedia(params) {
       calls.download.push(params.elementId);
-      const filePath = join(dir, `${params.elementId}.jpg`);
+      calls.downloadParams.push([params.msgId, params.elementId, params.downloadType]);
+      if (params.elementId.startsWith('broken')) return { result: 2, errMsg: '下载失败' };
+      const filePath = join(dir, `${params.elementId}.${params.downloadType === 2 ? 'bin' : 'jpg'}`);
       setTimeout(() => {
         writeFileSync(filePath, 'jpeg bytes');
         push('msg', 'onRichMediaDownloadComplete', { msgId: params.msgId, msgElementId: params.elementId, thumbSize: 1, filePath: join(dir, 'thumb.jpg') });
@@ -109,6 +111,51 @@ test('photos in watched groups are downloaded; stickers, small images, own messa
   assert.equal(messages[2].images, undefined);
 });
 
+test('files in watched groups are downloaded (download type 2) unless too large; every file is listed', async t => {
+  const qq = mockQQ(t);
+  const events = await start(t, qq, { forwards: false, fileMaxBytes: 1000 });
+  const file = (elementId, fileName, fileSize) => ({ elementType: 3, elementId, fileElement: { fileName, fileSize: String(fileSize), filePath: '' } });
+  qq.push('msg', 'onRecvMsg', [
+    groupMsg(WATCHED, '740', [T('实验要求见文件'), file('d1', '实验三要求.docx', 900), file('big', '课件.zip', 5000), file('broken1', '名单.xlsx', 10)]),
+    groupMsg(OTHER, '741', [file('d2', '别的群.pdf', 10)]),
+  ]);
+  await until(() => events.filter(e => e.type === 'group_message').length === 2);
+  const [watched, other] = events.filter(e => e.type === 'group_message');
+  assert.equal(watched.text, '实验要求见文件[文件:实验三要求.docx][文件:课件.zip][文件:名单.xlsx]');
+  assert.deepEqual(watched.files, [
+    { name: '实验三要求.docx', size: 900, path: join(qq.dir, 'd1.bin') },
+    { name: '课件.zip', size: 5000, skipped: 'too_large' },
+    { name: '名单.xlsx', size: 10, skipped: 'failed' },
+  ]);
+  assert.deepEqual(qq.calls.downloadParams, [['740', 'd1', 2], ['740', 'broken1', 2]]);
+  assert.equal(other.files, undefined, 'files of groups that are not read are not even listed');
+  assert.ok(events.some(e => e.type === 'event_error' && e.stage === 'msg/file'));
+});
+
+test('photos and files inside a merged forward are downloaded by the forwarded message id; one failure stops the rest', async t => {
+  const qq = mockQQ(t);
+  qq.session.getMsgService().getMultiMsg = async (peer, root, parent) => {
+    qq.calls.multi.push([peer.peerUid, root, parent]);
+    return { result: 0, msgList: [
+      { msgId: '811', msgTime: '1764230000', sendMemberName: '辅导员', elements: [T('通知见图'), { elementType: 2, elementId: 'fp1', picElement: { fileSize: '50000' } }] },
+      { msgId: '812', msgTime: '1764230010', sendMemberName: '辅导员', elements: [{ elementType: 3, elementId: 'ff1', fileElement: { fileName: '安排.pdf', fileSize: '300' } }] },
+      { msgId: '813', msgTime: '1764230020', sendMemberName: '班长', elements: [{ elementType: 2, elementId: 'broken2', picElement: { fileSize: '50000' } }] },
+      { msgId: '814', msgTime: '1764230030', sendMemberName: '班长', elements: [{ elementType: 2, elementId: 'fp2', picElement: { fileSize: '50000' } }] },
+    ] };
+  };
+  const events = await start(t, qq, {});
+  qq.push('msg', 'onRecvMsg', [groupMsg(WATCHED, '750', [{ elementType: 16, multiForwardMsgElement: {} }])]);
+  await until(() => events.some(e => e.type === 'group_message'));
+  const { forwarded } = events.find(e => e.type === 'group_message');
+  assert.deepEqual(forwarded.map(item => [item.text, item.images?.map(image => image.path), item.files]), [
+    ['通知见图[图片]', [join(qq.dir, 'fp1.jpg')], undefined],
+    ['[文件:安排.pdf]', undefined, [{ name: '安排.pdf', size: 300, path: join(qq.dir, 'ff1.bin') }]],
+    ['[图片]', undefined, undefined],
+    ['[图片]', undefined, undefined],
+  ]);
+  assert.deepEqual(qq.calls.downloadParams, [['811', 'fp1', 1], ['812', 'ff1', 2], ['813', 'broken2', 1]], 'after a failure the rest of the forward is not tried');
+});
+
 test('recalls in watched groups are reported once, old ones replayed by updates are not', async t => {
   const qq = mockQQ(t);
   const events = await start(t, qq, {});
@@ -131,7 +178,7 @@ test('announcements are polled for watched groups, decoded, and the pskey never 
   const events = await start(t, qq, { watch: [WATCHED, '654321'], noticePollMinutes: 60, noticeFirstDelayMs: 5, noticeGapMs: 1 });
   await until(() => events.filter(e => e.type === 'group_notice').length === 2);
   assert.deepEqual(events.filter(e => e.type === 'group_notice').map(e => [e.group.id, e.notice]), [
-    [WATCHED, { id: 'f1', time: now, sender_id: '20002', text: '下周一交\n实验报告 & 预习', images: 1 }],
+    [WATCHED, { id: 'f1', time: now, sender_id: '20002', text: '下周一交\n实验报告 & 预习', images: 1, pics: ['p1'] }],
     ['654321', { id: 'f2', time: now, sender_id: '30003', text: '周五开班会', images: 0 }],
   ]);
   assert.deepEqual(qq.calls.bulletin.map(([group, pskey]) => [group, pskey]), [[WATCHED, 'SECRET-PSKEY'], ['654321', 'SECRET-PSKEY']]);

@@ -8,7 +8,9 @@
   "keepDays": 30,
   "expandForwards": true,
   "downloadImages": true,
-  "imageMinKB": 20,
+  "imageMinKB": 10,
+  "downloadFiles": true,
+  "fileMaxMB": 30,
   "noticePollMinutes": 30,
   "noticeMaxAgeDays": 14,
   "batch": {

@@ -3,8 +3,11 @@
 // A cursor is "<day>:<byte offset>" in that day's file. Only complete lines are returned: a line still being
 // written stays for the next read.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
+import { cachedText } from './extract.mjs';
 import { dayInZone } from './outbox.mjs';
+
+const EXCERPT = 300;
 
 const CURSOR = /^(\d{4}-\d{2}-\d{2}):(\d+)$/;
 
@@ -51,20 +54,56 @@ export function readNew(dataDir, { since = '', hours = 24, limit = 500, timeZone
   return { cursor, more, ...(gap ? { gap: true } : {}), count: lines.length, lines };
 }
 
-// One line per record, for reading rather than parsing: time, group, sender, text, then forwards and images indented.
-export function renderText(lines) {
+// Adds what each saved file says (message files and files inside forwards): `textFile` (the extracted text, relative to
+// the data directory), `chars` and the first characters as `excerpt`; or `textError` when there is no text to give.
+export function withFileText(lines, dataDir) {
+  const fill = file => {
+    if (!file?.path) return file;
+    const result = cachedText(join(dataDir, file.path));
+    if (result.error) return { ...file, textError: result.error };
+    const flat = result.text.replace(/\s+/g, ' ').trim();
+    return { ...file, textFile: relative(dataDir, result.textPath), chars: result.text.length,
+      excerpt: flat.length > EXCERPT ? `${flat.slice(0, EXCERPT)}…` : flat };
+  };
+  return lines.map(record => ({
+    ...record,
+    ...(record.files ? { files: record.files.map(fill) } : {}),
+    ...(record.forwarded ? { forwarded: record.forwarded.map(item => (item.files ? { ...item, files: item.files.map(fill) } : item)) } : {}),
+  }));
+}
+
+const size = bytes => (!bytes ? '' : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`);
+const SKIPPED = { too_large: '超过下载上限，没有下载', limit: '这条消息的文件太多，没有下载', failed: '没能下载' };
+
+// One line per record, for reading rather than parsing: time, group, sender, text, then forwards, photos and files
+// indented. With `dir`, paths are given in full (dir + the path relative to the data directory).
+export function renderText(lines, { dir = '' } = {}) {
   const when = iso => (typeof iso === 'string' ? iso.slice(5, 16).replace('T', ' ') : '');
-  const indent = text => String(text ?? '').replace(/\n/g, '\n    ');
+  const indent = (text, pad = '    ') => String(text ?? '').replace(/\n/g, `\n${pad}`);
+  const show = path => (dir && !isAbsolute(path) ? join(dir, path) : path);
+  const media = (item, pad) => {
+    const out = (item.images ?? []).map(image => `${pad}↳ 图片 ${show(image)}`);
+    for (const file of item.files ?? []) {
+      const notes = [size(file.size), file.path ? '' : SKIPPED[file.skipped] ?? SKIPPED.failed].filter(Boolean).join('，');
+      out.push(`${pad}↳ 文件 ${file.name}${notes ? `（${notes}）` : ''}${file.path ? ` ${show(file.path)}` : ''}`);
+      if (file.textFile) out.push(`${pad}  内容（${file.chars} 字${file.textFile === file.path ? '' : `，全文 ${show(file.textFile)}`}）：${file.excerpt}`);
+      else if (file.textError) out.push(`${pad}  内容：${file.textError}`);
+    }
+    return out;
+  };
   return lines.map(record => {
     const group = record.group?.name || record.group?.id || '';
     if (record.kind === 'recall') return `[${when(record.time)}] ${group} | 撤回了〔${record.id}〕`;
     if (record.kind === 'notice') {
-      return `[${when(record.time)}] ${group} | 群公告${record.imageCount ? `（含 ${record.imageCount} 张图）` : ''}: ${indent(record.text)}〔${record.id}〕`;
+      return [`[${when(record.time)}] ${group} | 群公告${record.imageCount ? `（含 ${record.imageCount} 张图）` : ''}: ${indent(record.text)}〔${record.id}〕`,
+        ...media(record, '    ')].join('\n');
     }
     const tags = [record.atMe && '@我', record.atAll && '@全体', record.fromSelf && '我发的'].filter(Boolean);
     const out = [`[${when(record.time)}] ${group} | ${record.sender?.name ?? ''}${tags.length ? `（${tags.join('，')}）` : ''}: ${indent(record.text)}〔${record.id}〕`];
-    for (const item of record.forwarded ?? []) out.push(`    ↳ 转发 ${item.sender || '?'}${item.time ? ` ${when(item.time)}` : ''}: ${indent(item.text)}`);
-    for (const image of record.images ?? []) out.push(`    ↳ 图片 ${image}`);
+    for (const item of record.forwarded ?? []) {
+      out.push(`    ↳ 转发 ${item.sender || '?'}${item.time ? ` ${when(item.time)}` : ''}: ${indent(item.text)}`, ...media(item, '        '));
+    }
+    out.push(...media(record, '    '));
     return out.join('\n');
   }).join('\n');
 }

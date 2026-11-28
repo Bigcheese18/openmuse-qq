@@ -120,7 +120,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 | `group.id` / `group.name` | `group_id` / `group_name` |
 | `sender.name` | `sender`（群公告为「群公告」） |
 | `time`（ISO，带 `+08:00`） | `sent_at`：`Date.parse(time)` |
-| `text`、`forwarded`、`images` | AI 阅读后得出 `kind`、`title`、`detail`、`due_date`、`due_time`、`due_text`、`tags` |
+| `text`、`forwarded`、`images`、`files` | AI 阅读后得出 `kind`、`title`、`detail`、`due_date`、`due_time`、`due_text`、`tags`。通知常常只在图片或文件里：「通知见图」要打开图片看，`[文件:…]` 要看下一行给出的内容（全文在 `.txt` 里） |
 | `"kind": "recall"` 的记录 | 给 `message_ids` 含这个 id（或以 `id#` 开头）的记录写 `recalled_at` |
 
 由 `todos.json` 导入时：
@@ -143,7 +143,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 ```
 定时（例如每 30 分钟）或页面上点「刷新」→ requestsync
   → 后端在部署机器上执行 node src/main.mjs new --since <上次的游标>（游标保存在后端）
-  → AI 逐条判断是不是待办或活动，总结成 title、detail、tags 和截止时间
+  → AI 逐条判断是不是待办或活动（图片打开看，文件看提取出的内容），总结成 title、detail、tags 和截止时间
   → 去重后只新增（Muse 空间里由 importlistenertodos 完成）
   → 保存新游标；更新 getsyncstatus 的 lastSyncAt、added、error；写一条运行记录
 ```
