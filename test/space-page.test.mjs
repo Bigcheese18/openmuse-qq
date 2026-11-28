@@ -11,7 +11,13 @@ const page = readFileSync(resolve(root, 'space/index.html'), 'utf8');
 const doc = readFileSync(resolve(root, 'docs/SPACE-UI.md'), 'utf8');
 const script = page.match(/<script>([\s\S]*)<\/script>/)[1];
 const opsIn = text => new Set([...text.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1]));
-const section = (from, to) => doc.slice(doc.indexOf(from), doc.indexOf(to));
+// From a heading to the next heading of the same or a higher level.
+const section = from => {
+  const start = doc.indexOf(from);
+  const level = from.match(/^#+/)[0].length;
+  const next = doc.slice(start + from.length).search(new RegExp(`\\n#{1,${level}} `));
+  return doc.slice(start, next < 0 ? undefined : start + from.length + next);
+};
 
 test('the page script compiles', () => {
   assert.doesNotThrow(() => new vm.Script(script, { filename: 'space/index.html' }));
@@ -23,8 +29,8 @@ test('the page script compiles', () => {
 test('every operation the page calls is documented and implemented by the demo backend', () => {
   const called = new Set([...script.matchAll(/call\('(\w+)'/g)].map(m => m[1]));
   const demo = new Set([...script.matchAll(/case '(\w+)':/g)].map(m => m[1]));
-  const basic = opsIn(section('### 基本接口', '### 可选接口'));
-  const optional = opsIn(section('### 可选接口', '## 3.'));
+  const basic = opsIn(section('### 基本接口'));
+  const optional = opsIn(section('### 可选接口'));
   assert.deepEqual([...basic].sort(), ['addtodo', 'deletetodo', 'getsyncstatus', 'listtodos', 'requestsync', 'settodostatus', 'updatetodo']);
   assert.deepEqual([...optional].sort(), ['getlistenerstatus', 'listgroups', 'listsynclog', 'savegroups']);
   assert.deepEqual([...called].sort(), [...basic, ...optional].sort());

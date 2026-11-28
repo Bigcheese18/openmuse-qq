@@ -20,7 +20,16 @@ test('a month-day takes the year closest to the message', () => {
   assert.equal(due('12月28日的作业补交', '2027-01-03T10:00:00+08:00'), '2026-12-28');
   assert.equal(due('11月25号交表', '2026-11-27T10:00:00+08:00'), '2026-11-25');
   assert.equal(due('13月5日', '2026-11-27T10:00:00+08:00'), null);
-  assert.deepEqual(extractDue('今天天气不错', at('2026-11-27T10:00:00+08:00')), { due: null, label: null });
+});
+
+test('今天: with a clock time it becomes that time today; without one, today, unless another day is named', () => {
+  const sent = at('2026-11-27T10:00:00+08:00');
+  assert.deepEqual(extractDue('今天下午3点前交作业', sent), { due: '2026-11-27 15:00', label: '今天 15:00' });
+  assert.deepEqual(extractDue('今天晚上8:30前提交', sent), { due: '2026-11-27 20:30', label: '今天 20:30' });
+  assert.deepEqual(extractDue('截止今天中午12点', sent), { due: '2026-11-27 12:00', label: '今天 12:00' });
+  assert.deepEqual(extractDue('今天交作业', sent), { due: '2026-11-27', label: '今天' });
+  // The time after 明天 belongs to 明天, not to 今天.
+  assert.deepEqual(extractDue('今天交作业，明天下午3点开会', sent), { due: '2026-11-28', label: '明天' });
 });
 
 test('notice and advertising keywords', () => {

@@ -131,6 +131,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 | `title`（原文前 100 字） | `detail`；`title` 由导入时总结 |
 | `group_id`、`group_name`、`sender` | 同名字段 |
 | `due`：`"2026-12-07"` | `due_date: "2026-12-07"`，`due_time: null` |
+| `due`：`"2026-12-07 15:00"` | `due_date: "2026-12-07"`，`due_time: "15:00"` |
 | `due`：`"2026-12-07 24:00"` | `due_date: "2026-12-07"`，`due_time: "23:59"` |
 | `due`：`"2026-12-07 晚"` | `due_date: "2026-12-07"`，`due_time: null` |
 | `due`：`null` | `due_date: null`，`due_time: null` |
