@@ -45,7 +45,7 @@ export function checkHealth({ dataDir, isRunning, now = Date.now(), quietHours =
   const state = status?.state ?? null;
   if (!status) fail('还没有运行过（没有 status.json）：先 start 并扫码登录');
   else if (!running) fail(`程序没有在运行${state === 'offline' ? '：QQ 被踢下线后停止了，需要重新扫码登录' : state === 'online' ? '（status.json 还停在 online，进程已经不在了，可能被强行结束）' : ''}`);
-  else if (state === 'waiting_login') fail('QQ 在等待登录：保存的登录失效了，需要用 VNC 扫码');
+  else if (state === 'waiting_login') fail('QQ 在等待登录：保存的登录失效了，需要重新扫码（node src/main.mjs qr 截屏取二维码，或用 VNC）');
   else if (state === 'starting') warn('程序正在启动');
   else if (state !== 'online') fail(`QQ 状态是 ${state}`);
 

@@ -15,10 +15,11 @@ ARG INSTALL_QQ=1
 ARG QQ_DEB_URL=""
 ENV DEBIAN_FRONTEND=noninteractive
 # QQ NT is an Electron app: it needs a (virtual) X display and the usual Chromium libraries.
-# x11vnc is only started when OPENMUSE_VNC=1, for the first QR-code login.
+# x11vnc is only started when OPENMUSE_VNC=1, for the first QR-code login; x11-apps has xwd, which `qr` uses to
+# screenshot the QR code instead.
 # poppler-utils and catdoc read the text of PDF and old Office files posted in groups.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates catdoc dbus fonts-wqy-zenhei poppler-utils procps tini x11vnc xauth xdg-utils xvfb \
+    ca-certificates catdoc dbus fonts-wqy-zenhei poppler-utils procps tini x11-apps x11vnc xauth xdg-utils xvfb \
     libasound2 libatk-bridge2.0-0 libatk1.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libegl1 libexpat1 \
     libfontconfig1 libgbm1 libgdk-pixbuf-2.0-0 libgl1 libglib2.0-0 libgtk-3-0 libnotify4 libnspr4 libnss3 \
     libpango-1.0-0 libpangocairo-1.0-0 libsecret-1-0 libuuid1 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 \

@@ -45,7 +45,7 @@ test('health: not listening is a failure, with what to do', t => {
   setup(dir, { state: 'online' });
   assert.match(texts(check(dir, false))[0], /进程已经不在了/);
   setup(dir, { state: 'waiting_login' });
-  assert.deepEqual([check(dir).level, texts(check(dir))[0]], ['fail', 'fail: QQ 在等待登录：保存的登录失效了，需要用 VNC 扫码']);
+  assert.deepEqual([check(dir).level, texts(check(dir))[0]], ['fail', 'fail: QQ 在等待登录：保存的登录失效了，需要重新扫码（node src/main.mjs qr 截屏取二维码，或用 VNC）']);
 });
 
 test('health: hours without a message, or a program that stopped writing, are worth a look', t => {

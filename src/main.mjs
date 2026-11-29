@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // openmuse-qq: start QQ NT with the native hook; save group messages and notice todos where Muse can read them.
 import { parseArgs } from 'node:util';
-import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import { createTodoFile } from './todos.mjs';
 import { readNew, renderText, withFileText } from './reader.mjs';
 import { checkHealth, renderHealth } from './health.mjs';
 import { parseKnown, renderReview, reviewTodos } from './review.mjs';
+import { xwdToPng } from './screen.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -32,6 +33,8 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   days: { type: 'string', default: '7' },
   known: { type: 'string', default: '' },
   'quiet-hours': { type: 'string', default: '8' },
+  out: { type: 'string', default: '' },
+  display: { type: 'string', default: process.env.DISPLAY || ':99' },
 } });
 const dataDir = resolve(values.data);
 
@@ -105,7 +108,7 @@ async function start(config) {
     clearTimeout(startupTimer);
     qqPid = pid;
     collector.setState('waiting_login');
-    log.info(`已挂接 QQ（PID ${pid}），等待登录（首次登录要用 VNC 扫码，见 docs/DEPLOY.md）`);
+    log.info(`已挂接 QQ（PID ${pid}），等待登录（首次登录要扫码：node src/main.mjs qr 截屏，或用 VNC，见 docs/DEPLOY.md）`);
   });
   let backfilledBefore = 0;
   channel.events.on('event', event => {
@@ -303,6 +306,25 @@ function watchGroups(config, ids) {
   } else console.log('没有正在运行的程序，下次启动时生效');
 }
 
+// `qr`: a PNG screenshot of the virtual display, to log in without VNC. While QQ waits for a login its window shows the
+// QR code: the assistant fetches the file and shows it to the user, who scans it on their screen with the phone QQ camera.
+function printQr() {
+  const shot = spawnSync('xwd', ['-root', '-silent', '-display', values.display], { maxBuffer: 256 * 1024 * 1024 });
+  if (shot.error?.code === 'ENOENT') throw new Error('缺少 xwd：重新运行 scripts/install.sh，或 apt-get install x11-apps');
+  if (shot.error) throw shot.error;
+  if (shot.status !== 0) {
+    throw new Error(`截屏失败（显示 ${values.display}）：${String(shot.stderr).trim() || `退出码 ${shot.status}`}。先用 scripts/service.sh start 启动`);
+  }
+  const out = resolve(values.out || join(dataDir, 'qr.png'));
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, xwdToPng(shot.stdout));
+  const state = createOutbox(dataDir, { timeZone: 'UTC', keepDays: 3650 }).read('status.json', {}).state ?? 'unknown';
+  const hint = state === 'online' ? '（已经登录，不用扫码）'
+    : state === 'waiting_login' ? '（等待扫码：二维码约 2 分钟过期，过期后 scripts/service.sh restart 再截一次）' : '';
+  console.log(out);
+  console.log(`# state=${state}${hint}`);
+}
+
 const usage = `用法: openmuse-qq <命令>
   start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl（图片、文件在 images/、files/），通知类消息记到 <数据目录>/todos.json
   new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、文件及其文字、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
@@ -314,6 +336,8 @@ const usage = `用法: openmuse-qq <命令>
   review [--days 7] [--known 文件|-]   关键词规则挑出、但空间里没有记录的消息（--known 给出空间里已有记录的消息 id，每行一个或 JSON 数组）
   watch [群号…]  设定读取哪些群（列出全部要读的群号；--all 读所有群；不带参数显示当前名单），正在运行时立即生效
   replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json
+  qr [--out 文件]  截一张虚拟屏幕的图（默认 <数据目录>/qr.png），不开 VNC 也能扫码登录：把图显示在屏幕上，用手机 QQ 的摄像头扫；
+                 --display 指定显示（默认 $DISPLAY，没有时 :99）
   doctor         检查 QQ、原生引导器和配置
 选项: --config <路径>  --data <目录>  --verbose（逐条打印收到的消息）`;
 
@@ -334,6 +358,7 @@ try {
   else if (command === 'health') printHealth();
   else if (command === 'review') printReview(config);
   else if (command === 'watch') watchGroups(config, positionals.slice(1));
+  else if (command === 'qr') printQr();
   else if (command === 'replay') {
     const days = positionals[1] === undefined ? 0 : Number(positionals[1]);
     if (!Number.isInteger(days) || days < 0) throw new Error('用法: openmuse-qq replay [天数]');
