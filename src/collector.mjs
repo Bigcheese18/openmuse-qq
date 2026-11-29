@@ -228,6 +228,8 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     reconfigure,
     get pending() { return batcher?.pending ?? 0; },
     get backfilled() { return status.backfilledSinceStart; },
+    // A sign of life for `health`, also when no message comes in.
+    heartbeat: () => writeNow(),
     async close(finalState = 'stopped') {
       await Promise.allSettled([...tasks]);
       await batcher?.flushAll();

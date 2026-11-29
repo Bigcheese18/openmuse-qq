@@ -56,7 +56,7 @@ export function writeJson(path, value) {
   finally { rmSync(temp, { force: true }); }
 }
 
-export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }) {
+export function createOutbox(dir, { timeZone, keepDays, mediaKeepDays = 0, now = () => Date.now() }) {
   const messagesDir = join(dir, 'messages');
   mkdirSync(messagesDir, { recursive: true });
   const statePath = join(dir, 'state.json');
@@ -95,9 +95,11 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
       copyFileSync(source, join(dir, relative), constants.COPYFILE_FICLONE);
       return relative;
     },
-    // Deletes day files, and image and file folders, older than keepDays (by the date in their name).
+    // Deletes day files older than keepDays, and image and file folders older than mediaKeepDays (or keepDays),
+    // by the date in their name.
     prune() {
       const cutoff = dayInZone(now() - keepDays * 86400000, timeZone);
+      const mediaCutoff = dayInZone(now() - (mediaKeepDays || keepDays) * 86400000, timeZone);
       const removed = [];
       for (const name of readdirSync(messagesDir)) {
         const day = name.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/)?.[1];
@@ -107,7 +109,7 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
         let days = [];
         try { days = readdirSync(join(dir, media)); } catch { /* none yet */ }
         for (const name of days) {
-          if (/^\d{4}-\d{2}-\d{2}$/.test(name) && name < cutoff) { rmSync(join(dir, media, name), { recursive: true, force: true }); removed.push(`${media}/${name}`); }
+          if (/^\d{4}-\d{2}-\d{2}$/.test(name) && name < mediaCutoff) { rmSync(join(dir, media, name), { recursive: true, force: true }); removed.push(`${media}/${name}`); }
         }
       }
       return removed;

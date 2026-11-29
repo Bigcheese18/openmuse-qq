@@ -109,6 +109,10 @@ setsid nohup bash -c 'while :; do scripts/run.sh; code=$?; { [ "$code" = 0 ] || 
 
 退出码：`0` 正常停止；`1` QQ 退出或启动失败；`3` 被踢下线（例如在别处登录了同一个号），`status.json` 的 `state` 为 `offline`。
 
+随时检查是否在正常接收：`node src/main.mjs health`。被踢下线、等待扫码、程序没在运行、磁盘快满都会在这里显示，并说明该怎么办。AI 助手每次同步前都应该运行它，不正常时提醒用户（[SPACE.md](SPACE.md#检查是否在正常接收)）。
+
+磁盘：一周后运行 `node src/main.mjs health` 看数据占了多少。图片和文件涨得快时，在配置里设 `"mediaKeepDays": 7`，只把图片和文件的保留期缩短，消息文本照样保留 `keepDays` 天。
+
 ## 7. 上线检查
 
 首次部署后逐项确认。测试最好在一个只有自己和小号的群里进行，并把这个群加进读取名单。
@@ -119,7 +123,7 @@ setsid nohup bash -c 'while :; do scripts/run.sh; code=$?; { [ "$code" = 0 ] || 
 - [ ] `data/todos.json` 新增了「测试 作业 明天交」，`due` 是北京时间的明天。
 - [ ] 程序停止期间别人发的消息，启动后也补进来了（QQ 登录后会补推离线消息，程序再主动拉取一遍历史）。日志出现 `补收（登录后）：…`。
 - [ ] 补收热闹的群：停止期间（或机器挂起期间）让测试群发 30 条以上，恢复后对照手机，`data/messages/` 里一条不少。日志 `补收` 一行里「之前没有收到」的条数说明 QQ 自己的补推漏了多少。出现 `当前 QQ 版本不支持获取历史消息` 或 `消息处理出错（group/history …）` 时，把这几行附在问题里。
-- [ ] `data/status.json` 的 `state` 为 `online`。
+- [ ] `data/status.json` 的 `state` 为 `online`，`node src/main.mjs health` 第一行是 `状态：正常`。停掉程序后再运行一次，变成 `状态：有问题`，退出码 `2`。
 - [ ] `node src/main.mjs new --text` 列出刚才的几条消息，最后一行是 `# cursor=…`；带上这个游标再读一次，没有重复。加 `--settle 10` 时，最近 10 分钟的消息不出现，最后一行多出 `held=…`。
 - [ ] 合并转发：转发一段含「作业」的聊天记录，这条消息带有 `forwarded`，`todos.json` 新增 `…#1` 形式的待办。
 - [ ] 图片：发一张截图（不是表情包），`data/images/<今天>/` 里有这张图，消息带有 `images`，`new --text` 给出它的完整路径。

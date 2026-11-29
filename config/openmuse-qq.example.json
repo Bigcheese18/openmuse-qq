@@ -7,6 +7,7 @@
   "maxAgeMinutes": 1440,
   "backfill": true,
   "keepDays": 30,
+  "mediaKeepDays": 0,
   "expandForwards": true,
   "downloadImages": true,
   "imageMinKB": 10,

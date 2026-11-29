@@ -23,6 +23,7 @@ export function createTodoFile(path) {
   return {
     path,
     get count() { return todos.length; },
+    all: () => todos.map(todo => ({ ...todo })),
     has: messageId => ids.has(String(messageId)),
     // A recent todo from the same sender in the same group (within `windowMs`) that this
     // message likely continues: one person sending several messages about one thing.

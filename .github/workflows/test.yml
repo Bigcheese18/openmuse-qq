@@ -1,0 +1,23 @@
+# Runs the whole test suite on every push and pull request, so a change that breaks something is caught at once.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # cmake and g++ build the native launcher and its mock QQ (npm test does that first);
+      # poppler-utils and catdoc are for the PDF and old Office text extraction tests.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ poppler-utils catdoc
+      - run: npm test

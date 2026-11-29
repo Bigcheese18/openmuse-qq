@@ -86,7 +86,7 @@
 | --- | --- | --- | --- | --- |
 | `listgroups` | `{}` | `{ "groups": Group[] }` | 把部署机器上 `data/groups.json` 的内容原样返回 | 「读取哪些群」显示说明，名单只能在部署机器上用 `watch` 修改 |
 | `savegroups` | `{ "watch": ["123456789", "987654321"] }` | 任意 | `watch` 是保存后**全部**要读取的群号。在部署机器上执行 `node src/main.mjs watch 123456789 987654321`（Docker 方式在前面加 `docker compose exec -T openmuse-qq`），程序运行中立即切换名单，不重启 QQ | 保存时提示失败（有 `listgroups` 才会出现保存按钮） |
-| `getlistenerstatus` | `{}` | `ListenerStatus` | 把部署机器上 `data/status.json` 的内容原样返回，可以再加上 `host` | 顶部只显示同步状态，不显示「在听 · QQ 号 · N 个群」 |
+| `getlistenerstatus` | `{}` | `ListenerStatus` | 返回同步时在部署机器上运行 `node src/main.mjs health --json` 的结果（它包含 `status.json` 的 `state`、`qq`、`watching`），可以再加上 `host`。`state` 换成 `health` 的判断更准：`running` 为 `false` 时按 `stopped` 返回 | 顶部只显示同步状态，不显示「在听 · QQ 号 · N 个群」 |
 | `listsynclog` | `{ "limit": 20 }` | `{ "entries": LogEntry[] }`，新的在前 | 后端自己记录的同步和运维日志 | 不显示「运行记录」 |
 
 ## 3. 数据字段
@@ -167,6 +167,8 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 ```
 定时（例如每 30 分钟）或页面上点「刷新」→ requestsync
+  → 先执行 node src/main.mjs health --json：结果存进 getlistenerstatus 的缓存；level 为 fail 时立刻提醒用户（推送），
+    为 warn 且连续两次时提醒；同一个问题不要每 30 分钟提醒一次
   → 后端在部署机器上执行 node src/main.mjs new --since <上次的游标> --text --settle 10（游标保存在后端）
   → AI 逐条判断是不是待办或活动（图片打开看，文件看提取出的内容），总结成 title、detail、tags 和截止时间
   → 去重后只新增（Muse 空间里由 importlistenertodos 完成）
@@ -184,6 +186,8 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 1. **消息 id**：候选的任一 `message_ids` 已经出现在现有记录里，**包括用户删掉的**。这条最可靠，用户改过标题也不受影响。
 2. **标题和截止日期**：标题相似（去掉空格和标点后相同，或相似度不低于 0.8），并且截止在同一天（两边都没有截止日期也算同一天）。用来处理同一条通知被不同的人转发、消息 id 不同的情况。
 3. **游标**：每次从上次的游标继续读，同一条消息不会读到第二次。
+
+**每周抽查**：每周一次，把空间里全部记录（包括删掉的）的 `message_ids` 交给 `node src/main.mjs review --days 7 --known -`（从标准输入读），把输出的列表发给用户。列出的是关键词规则挑出、但空间里没有记录的消息：可能是漏判的通知，也可能是关键词误挑的闲聊。用户确认是漏掉的，按正常流程新增。见 [SPACE.md](SPACE.md#抽查可能漏掉的通知)。
 
 **只新增，不覆盖**（必须遵守）：
 
@@ -241,7 +245,8 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 3. 确认 `in_calendar` 变化时日历会随之更新（立即写入，或由 Muse 在下次同步时写入）；改日期时事件跟着挪，删除待办时事件一起删（第 2 节日历规则）。
 4. 确认用户删除的待办不会被再次导入（第 4 节）。
 5. 同步用 `new --settle 10`；合并连发时 `message_ids` 存全部消息的 id；读到撤回时写 `recalled_at`（第 4 节）。
-6. 可选：实现 `listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`，页面上对应的部分会自动出现。
+6. 每次同步先跑 `health --json`，不正常时提醒用户，结果作为 `getlistenerstatus` 的数据；每周跑一次 `review` 抽查（第 4 节）。
+7. 可选：实现 `listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`，页面上对应的部分会自动出现。
 
 ## 7. 部署到 Muse 空间
 

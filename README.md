@@ -69,6 +69,8 @@ node src/main.mjs watch 123456789 987654321
 | --- | --- |
 | `scripts/run.sh` | 启动：虚拟屏幕、可选的 VNC、QQ 和消息采集（即 `node src/main.mjs start` 加上屏幕） |
 | `node src/main.mjs new [--since 游标] [--text] [--settle 10]` | 读取上次之后的全部新消息（含转发内容、图片路径、文件及其中的文字、群公告、撤回）和新游标。`--settle` 把最近几分钟和还在连发的消息留到下次。AI 助手每次同步时调用 |
+| `node src/main.mjs health [--json]` | 检查是否在正常接收：程序在不在跑、QQ 是否在线、多久没有新消息、磁盘还剩多少。退出码 `0` 正常、`1` 需要注意、`2` 有问题。AI 助手每次同步前调用，不正常时提醒用户 |
+| `node src/main.mjs review [--days 7] [--known 文件\|-]` | 抽查：关键词规则挑出、但空间里没有记录的消息（`--known` 给出空间里已有记录的消息 id）。AI 助手每周调用一次 |
 | `node src/main.mjs groups` | 列出账号加入的群：群号、群名、人数、是否读取（登录过一次后才有） |
 | `node src/main.mjs watch [群号…] [--all]` | 设定读取哪些群：列出全部要读的群号；`--all` 读取所有群；不带参数时显示当前名单。程序运行中立即生效，不用重启 QQ |
 | `node src/main.mjs replay [天数]` | 用关键词规则重新扫描已保存的消息，补充 `todos.json`（修改关键词后使用） |
@@ -89,6 +91,7 @@ node src/main.mjs watch 123456789 987654321
 | `maxAgeMinutes` | `1440` | QQ 启动或机器唤醒后会补收离线消息，早于这个时间的消息跳过 |
 | `backfill` | `true` | 登录后、机器从挂起中恢复后，主动拉取各群在离线期间的历史消息（最多 `maxAgeMinutes`），补上 QQ 没有补推的部分。见 [docs/SPACE.md](docs/SPACE.md#补收) |
 | `keepDays` | `30` | `messages/`、`images/`、`files/` 的保留天数（`todos.json` 不清理） |
+| `mediaKeepDays` | `0` | `images/`、`files/` 单独的保留天数，`0` 表示与 `keepDays` 相同。磁盘紧张时调小（例如 `7`）：图片和文件占大部分空间，AI 助手在下一次同步时就已经读过 |
 | `expandForwards` | `true` | 展开合并转发（嵌套的展开一层，最多 100 条） |
 | `downloadImages` | `true` | 下载照片（不含表情包），包括合并转发和群公告里的 |
 | `imageMinKB` | `10` | 小于这个大小的图片不下载 |
@@ -145,7 +148,9 @@ node src/main.mjs watch 123456789 987654321
 npm test
 ```
 
-先编译原生组件，再运行全部测试：原生启动器和 `LD_PRELOAD` 引导对模拟 QQ 的挂接、QQ 内脚本对模拟会话的消息转换、合并转发、图片和文件下载、群公告、撤回、IPC 端到端、关键词和截止日期规则、按天分文件与去重、文件文字提取、`new` / `groups` / `watch` / `replay` 命令、Webhook 签名，以及待办页面与接入文档是否一致。测试不会启动真实的 QQ。PDF 的测试需要 `pdftotext`，没有时跳过。
+先编译原生组件，再运行全部测试：原生启动器和 `LD_PRELOAD` 引导对模拟 QQ 的挂接、QQ 内脚本对模拟会话的消息转换、合并转发、图片和文件下载、群公告、撤回、补收历史消息、IPC 端到端、关键词和截止日期规则、按天分文件与去重、文件文字提取、`new` / `health` / `review` / `groups` / `watch` / `replay` 命令、Webhook 签名，以及待办页面与接入文档是否一致。测试不会启动真实的 QQ。PDF 的测试需要 `pdftotext`，没有时跳过。
+
+每次推送到 GitHub 都会自动运行全部测试（`.github/workflows/test.yml`），结果在仓库的 Actions 页面；没有通过时提交旁边显示红叉。
 
 ## 与上游的关系
 

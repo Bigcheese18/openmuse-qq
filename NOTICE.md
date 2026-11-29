@@ -14,7 +14,7 @@ openmuse-qq 是 [feijx3/OpenQQ](https://github.com/feijx3/OpenQQ) 的修改版�
   （`getAioFirstViewLatestMsgs`、`getMsgsIncludeSelf`）取自 `native/events.cjs` 的 `fetchHistory`，都只对读取名单里的群执行。
 - `src/qq.mjs`、`src/ipc.mjs` 由 OpenQQ 的 `src/qq.mjs`、`src/env.mjs`、`src/ipc.mjs` 精简而来。
 - 新增消息输出：`src/collector.mjs`、`src/outbox.mjs`（按天写 JSONL、图片和文件、`groups.json`、`status.json`）、`src/reader.mjs`（`new` 命令）、
-  `src/extract.mjs`（从文件中提取文字）、`src/media.mjs`（下载群公告图片）、`src/todos.mjs`、`src/todo-rules.mjs`、`src/batcher.mjs`、
+  `src/extract.mjs`（从文件中提取文字）、`src/media.mjs`（下载群公告图片）、`src/health.mjs`（`health` 命令）、`src/review.mjs`（`review` 命令）、`src/todos.mjs`、`src/todo-rules.mjs`、`src/batcher.mjs`、
   `src/webhook.mjs`。不调用任何大模型 API。
 - `scripts/install.sh`、`scripts/run.sh`：不用 Docker 时的安装和启动；`docker/entrypoint.sh` 改为调用 `run.sh`。
 - 新增待办页面 `space/index.html` 及接入文档 `docs/`。

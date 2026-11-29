@@ -19,6 +19,9 @@ export const defaults = {
   backfill: true,
   // messages/*.jsonl, images/<day>/ and files/<day>/ older than this many days are deleted.
   keepDays: 30,
+  // Days to keep images/ and files/ when that should be shorter than keepDays (they take most of the disk, and the
+  // assistant reads them at the next sync). 0 = keepDays.
+  mediaKeepDays: 0,
   // Extra work for watched groups only: expand merged forwards; download photos (not stickers, not under imageMinKB),
   // announcement pictures and files (up to fileMaxMB each) for Muse to look at and read;
   // poll group announcements every noticePollMinutes (0 = off).
@@ -72,6 +75,7 @@ export function validateConfig(raw = {}, env = process.env) {
     maxAgeMinutes: int(raw.maxAgeMinutes ?? defaults.maxAgeMinutes, 'maxAgeMinutes', 1, 7 * 24 * 60),
     backfill: bool(raw.backfill ?? defaults.backfill, 'backfill'),
     keepDays: int(raw.keepDays ?? defaults.keepDays, 'keepDays', 1, 3650),
+    mediaKeepDays: int(raw.mediaKeepDays ?? defaults.mediaKeepDays, 'mediaKeepDays', 0, 3650),
     expandForwards: bool(raw.expandForwards ?? defaults.expandForwards, 'expandForwards'),
     downloadImages: bool(raw.downloadImages ?? defaults.downloadImages, 'downloadImages'),
     imageMinKB: int(raw.imageMinKB ?? defaults.imageMinKB, 'imageMinKB', 0, 100 * 1024),

@@ -397,3 +397,13 @@ test('a burst from one person becomes one todo that knows all its messages; reca
   assert.deepEqual(replayed.map(todo => [todo.message_id, todo.merged_ids, todo.due, Boolean(todo.recalled_at)]),
     written.map(todo => [todo.message_id, todo.merged_ids, todo.due, Boolean(todo.recalled_at)]));
 });
+
+test('mediaKeepDays prunes images and files sooner than the messages', t => {
+  const dir = tempDir(t);
+  const outbox = createOutbox(dir, { timeZone: 'Asia/Shanghai', keepDays: 30, mediaKeepDays: 7, now: () => NOW });
+  for (const sub of ['images/2026-11-15', 'files/2026-11-15', 'files/2026-11-25']) { mkdirSync(join(dir, sub), { recursive: true }); writeFileSync(join(dir, sub, 'a'), 'x'); }
+  writeFileSync(join(dir, 'messages', '2026-11-15.jsonl'), '{}\n');
+  assert.deepEqual(outbox.prune(), ['images/2026-11-15', 'files/2026-11-15']);
+  assert.deepEqual(readdirSync(join(dir, 'messages')), ['2026-11-15.jsonl']);
+  assert.throws(() => validateConfig({ mediaKeepDays: -1 }, {}), /mediaKeepDays/);
+});

@@ -14,6 +14,8 @@ import { createWebhook } from './webhook.mjs';
 import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
 import { readNew, renderText, withFileText } from './reader.mjs';
+import { checkHealth, renderHealth } from './health.mjs';
+import { parseKnown, renderReview, reviewTodos } from './review.mjs';
 
 const projectDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -25,7 +27,11 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   limit: { type: 'string', default: '500' },
   settle: { type: 'string', default: '0' },
   text: { type: 'boolean', default: false },
+  json: { type: 'boolean', default: false },
   all: { type: 'boolean', default: false },
+  days: { type: 'string', default: '7' },
+  known: { type: 'string', default: '' },
+  'quiet-hours': { type: 'string', default: '8' },
 } });
 const dataDir = resolve(values.data);
 
@@ -62,7 +68,7 @@ async function start(config) {
   if (isQQProcessRunning()) throw new Error('QQ 已在运行：请先退出，openmuse-qq 需要在 QQ 加载原生模块前挂接');
   if (!qq.targetMatch) log.warn(`QQ ${qq.version} 未经实机验证（已验证：${verifiedVersions.join('、')}），如有异常看 ${join(dataDir, 'qq.log')}`);
 
-  const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: config.keepDays });
+  const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: config.keepDays, mediaKeepDays: config.mediaKeepDays });
   // Read before the new run writes status.json.
   const backfillFrom = lastAlive(outbox);
   const todos = createTodoFile(join(dataDir, 'todos.json'));
@@ -72,6 +78,9 @@ async function start(config) {
   if (pruned.length) log.info(`删除了 ${pruned.length} 个超过 ${config.keepDays} 天的消息文件`);
   const pruneTimer = setInterval(() => outbox.prune(), 6 * 3600 * 1000);
   pruneTimer.unref();
+  // status.json is rewritten at least every 5 minutes, so `health` can tell a stuck program from quiet groups.
+  const heartbeatTimer = setInterval(() => collector.heartbeat(), 5 * 60 * 1000);
+  heartbeatTimer.unref();
 
   const channel = await createNativeChannel();
   let qqPid = 0;
@@ -156,6 +165,7 @@ async function start(config) {
   process.removeListener('SIGTERM', onSignal);
   process.removeListener('SIGHUP', onReload);
   clearInterval(pruneTimer);
+  clearInterval(heartbeatTimer);
   // Every message is already on disk; this only finishes the webhook batches (bounded, so a dead endpoint cannot block shutdown).
   if (collector.pending) log.info(`推送剩余 ${collector.pending} 条消息…`);
   const finalState = code === 3 ? 'offline' : code ? 'failed' : 'stopped';
@@ -220,6 +230,28 @@ function printNew(config) {
   console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}${result.held ? ` held=${result.held}` : ''}`);
 }
 
+const integer = (value, name, min, max) => {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} 必须是 ${min}..${max} 的整数`);
+  return n;
+};
+
+// `health`: one verdict on whether the collector is listening, for the assistant to check at every sync.
+// Exit code 0 正常, 1 需要注意, 2 有问题.
+function printHealth() {
+  const report = checkHealth({ dataDir, isRunning: runningStart, quietHours: integer(values['quiet-hours'], 'quiet-hours', 1, 24 * 30) });
+  console.log(values.json ? JSON.stringify(report) : renderHealth(report));
+  process.exitCode = { ok: 0, warn: 1, fail: 2 }[report.level];
+}
+
+// `review`: keyword-flagged messages of the last --days days that the space has no record of.
+// --known: a file (or - for standard input) with the message ids the space has records for, deleted ones included.
+function printReview(config) {
+  const known = values.known === '-' ? readFileSync(0, 'utf8') : values.known ? readFileSync(resolve(values.known), 'utf8') : '';
+  const result = reviewTodos(createTodoFile(join(dataDir, 'todos.json')).all(), { days: integer(values.days, 'days', 1, 3650), known: parseKnown(known) });
+  console.log(values.json ? JSON.stringify(result) : renderReview(result, config.timezone));
+}
+
 const onPath = command => (process.env.PATH ?? '').split(':').some(dir => dir && existsSync(join(dir, command)));
 
 // Is `pid` an `openmuse-qq start` of ours (and not some other process that reused the number)?
@@ -277,6 +309,9 @@ const usage = `用法: openmuse-qq <命令>
                  每次最多 --limit 条（默认 500），more=true 时带上新游标再读；
                  --settle 分钟：最近这几分钟的消息，以及同一个人和它们相隔不到这几分钟的连发，留到下次再读（建议 10）
   groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
+  health         检查是否在正常接收：程序在不在跑、QQ 是否在线、多久没有新消息、磁盘还剩多少；退出码 0 正常、1 需要注意、2 有问题（--json 输出 JSON，
+                 --quiet-hours 小时数：多久没有新消息算异常，默认 8）
+  review [--days 7] [--known 文件|-]   关键词规则挑出、但空间里没有记录的消息（--known 给出空间里已有记录的消息 id，每行一个或 JSON 数组）
   watch [群号…]  设定读取哪些群（列出全部要读的群号；--all 读所有群；不带参数显示当前名单），正在运行时立即生效
   replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json
   doctor         检查 QQ、原生引导器和配置
@@ -296,6 +331,8 @@ try {
       fileText: Object.fromEntries(['pdftotext', 'catdoc', 'xls2csv', 'catppt', 'soffice'].map(tool => [tool, onPath(tool)])) }, null, 2));
   } else if (command === 'groups') printGroups();
   else if (command === 'new') printNew(config);
+  else if (command === 'health') printHealth();
+  else if (command === 'review') printReview(config);
   else if (command === 'watch') watchGroups(config, positionals.slice(1));
   else if (command === 'replay') {
     const days = positionals[1] === undefined ? 0 : Number(positionals[1]);
