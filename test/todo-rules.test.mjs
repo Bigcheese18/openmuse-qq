@@ -20,6 +20,7 @@ test('a month-day takes the year closest to the message', () => {
   assert.equal(due('12月28日的作业补交', '2027-01-03T10:00:00+08:00'), '2026-12-28');
   assert.equal(due('11月25号交表', '2026-11-27T10:00:00+08:00'), '2026-11-25');
   assert.equal(due('13月5日', '2026-11-27T10:00:00+08:00'), null);
+  assert.deepEqual(extractDue('天气不错', at('2026-11-27T10:00:00+08:00')), { due: null, label: null });
 });
 
 test('今天: with a clock time it becomes that time today; without one, today, unless another day is named', () => {
@@ -30,6 +31,25 @@ test('今天: with a clock time it becomes that time today; without one, today, 
   assert.deepEqual(extractDue('今天交作业', sent), { due: '2026-11-27', label: '今天' });
   // The time after 明天 belongs to 明天, not to 今天.
   assert.deepEqual(extractDue('今天交作业，明天下午3点开会', sent), { due: '2026-11-28', label: '明天' });
+});
+
+test('month-day with spaces around 月 and 日', () => {
+  assert.equal(due('活动时间：12 月 2 日 09:00-12:00', '2026-11-29T13:46:00+08:00'), '2026-12-02');
+  assert.equal(due('报名时间：11 月 29 日 12:00', '2026-11-29T13:46:00+08:00'), '2026-11-29');
+  assert.equal(due('截止 12 月 7 日 23:59', '2026-11-23T21:22:00+08:00'), '2026-12-07');
+});
+
+test('a named weekday is that weekday of the named week, not today+7', () => {
+  // 2026-11-28 is a Saturday; next Wednesday is 2026-12-02, not 2026-12-05.
+  assert.equal(due('形策作业纸质版，下周三上午收', '2026-11-28T12:57:00+08:00'), '2026-12-02');
+  assert.equal(due('下周一交', '2026-11-28T12:57:00+08:00'), '2026-11-30');
+  assert.equal(due('下周五开会', '2026-11-28T12:57:00+08:00'), '2026-12-04');
+  assert.equal(due('本周三交', '2026-11-25T10:00:00+08:00'), '2026-11-25');
+});
+
+test('an activity notice uses the date after 活动时间, not the sign-up window', () => {
+  const text = '✅ 报名时间：11 月 29 日 12:00 — 12 月 1 日 23:00\n✅ 活动时间：12 月 2 日 09:00–12:00、13:30–18:30';
+  assert.equal(due(text, '2026-11-29T13:46:00+08:00'), '2026-12-02');
 });
 
 test('notice and advertising keywords', () => {

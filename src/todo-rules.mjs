@@ -22,8 +22,13 @@ const shift = ({ y, m, d }, days) => {
 };
 
 // Words that name a different day than 今天; a 今天 deadline stops at the first of these.
-const DATE_WORD_RE = /今晚|明天|后天|下下周|下周|本周|下个月|\d{1,2}月\d{1,2}[日号]/;
+// Month-day patterns tolerate spaces ("12 月 2 日" as well as "12月2日"), because group messages often write them spaced.
+const MD_RE = /(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/;
+const DATE_WORD_RE = /今晚|明天|后天|下下周|下周|本周|下个月|\d{1,2}\s*月\s*\d{1,2}\s*[日号]/;
 const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+// Weekday of a calendar date, Monday=1 .. Sunday=7.
+const weekdayOf = ({ y, m, d }) => ((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7) + 1;
+const WEEKDAY = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '日': 7, '天': 7 };
 
 // Clock times in a slice of text, converted to 24-hour HH:MM.
 // A time inherits the nearest period （上午/下午/晚上/中午/凌晨/早上） mentioned before it;
@@ -59,6 +64,19 @@ function extractTimes(slice) {
   return out;
 }
 
+// A month-day in text, with spaces tolerated ("12 月 2 日" as well as "12月2日").
+// Returns { due: 'YYYY-MM-DD', label } or null. Year is the one closest to the message date.
+function monthDay(text, today) {
+  const m = text.match(MD_RE);
+  if (!m) return null;
+  const month = +m[1], day = +m[2];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const sent = Date.UTC(today.y, today.m - 1, today.d);
+  const distance = y => Math.abs(Date.UTC(y, month - 1, day) - sent);
+  const year = [today.y - 1, today.y + 1].reduce((best, y) => (distance(y) < distance(best) ? y : best), today.y);
+  return { due: `${year}-${pad(month)}-${pad(day)}`, label: `${m[1]}月${m[2]}日` };
+}
+
 // Due date of a notice, relative to when the message was sent (not when this code runs).
 // Returns { due: 'YYYY-MM-DD' (optionally with ' HH:MM', ' 24:00' or ' 晚') | null, label: the words it came from | null }.
 export function extractDue(text, sentAtMs, timeZone = DEFAULT_TZ) {
@@ -80,21 +98,26 @@ export function extractDue(text, sentAtMs, timeZone = DEFAULT_TZ) {
   }
   if (/今晚/.test(text)) return { due: fmt(today) + ' 晚', label: '今晚' };
   if (/明天/.test(text)) return { due: fmt(shift(today, 1)), label: '明天' };
+  // A named weekday beats a bare "下周"/"本周": "下周三" is the Wednesday of next week, not today+7.
+  // Monday of this week, then step to the named day.
+  const mondayThisWeek = shift(today, -(weekdayOf(today) - 1));
+  const weekdayMatch = text.match(/(下下周|下周|本周)\s*([一二三四五六日天])/);
+  if (weekdayMatch) {
+    const base = weekdayMatch[1] === '下下周' ? shift(mondayThisWeek, 14) : weekdayMatch[1] === '下周' ? shift(mondayThisWeek, 7) : mondayThisWeek;
+    const day = shift(base, WEEKDAY[weekdayMatch[2]] - 1);
+    return { due: fmt(day), label: weekdayMatch[1] + weekdayMatch[2] };
+  }
   if (/下下周/.test(text)) return { due: fmt(shift(today, 14)), label: '下下周' };
   if (/下周/.test(text)) return { due: fmt(shift(today, 7)), label: '下周' };
   if (/本周/.test(text)) return { due: fmt(today), label: '本周' };
-  const m = text.match(/(\d{1,2})月(\d{1,2})[日号]/);
-  if (m) {
-    const month = +m[1], day = +m[2];
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      // The year that puts the date closest to the message: a December notice about "1月5日" means next January.
-      const sent = Date.UTC(today.y, today.m - 1, today.d);
-      const distance = y => Math.abs(Date.UTC(y, month - 1, day) - sent);
-      const year = [today.y - 1, today.y + 1].reduce((best, y) => (distance(y) < distance(best) ? y : best), today.y);
-      return { due: `${year}-${pad(month)}-${pad(day)}`, label: `${m[1]}月${m[2]}日` };
-    }
+  // An activity notice names several dates (sign-up window, then the event itself):
+  // the date after "活动时间" is the event, which is what the todo is about.
+  const activityIdx = text.indexOf('活动时间');
+  if (activityIdx >= 0) {
+    const found = monthDay(text.slice(activityIdx), today);
+    if (found) return found;
   }
-  return { due: null, label: null };
+  return monthDay(text, today) ?? { due: null, label: null };
 }
 
 // One todo as written to todos.json by either route.

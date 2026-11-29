@@ -22,6 +22,32 @@ export function createTodoFile(path) {
     path,
     get count() { return todos.length; },
     has: messageId => ids.has(String(messageId)),
+    // A recent todo from the same sender in the same group (within `windowMs`) that this
+    // message likely continues: one person sending several messages about one thing.
+    // Returns the todo, or null.
+    findMergeTarget({ groupId, sender, sentAtMs, windowMs = 10 * 60 * 1000 }) {
+      const sent = Date.parse(sentAtMs);
+      if (!Number.isFinite(sent)) return null;
+      for (let i = todos.length - 1; i >= 0; i--) {
+        const t = todos[i];
+        if (t.recalled_at) continue;
+        if (Number(t.group_id) !== Number(groupId) || t.sender !== sender) continue;
+        const created = Date.parse(t.created_at);
+        if (!Number.isFinite(created) || sent - created < 0 || sent - created > windowMs) continue;
+        return t;
+      }
+      return null;
+    },
+    // Fold `todo` into `existing` (same sender, same group, minutes apart, one thing):
+    // keep the existing record and message_id, take the more informative title and any due date found.
+    // Returns true when merged.
+    mergeInto(existing, todo) {
+      const isFile = title => title.startsWith('[文件:');
+      if (!existing.due && todo.due) { existing.due = todo.due; existing.due_label = todo.due_label; }
+      if (isFile(existing.title) && !isFile(todo.title)) existing.title = todo.title;
+      save();
+      return true;
+    },
     // Returns false when this message already has a todo.
     add(todo) {
       if (ids.has(String(todo.message_id))) return false;

@@ -84,6 +84,14 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     batcher?.push(record.group.id, record);
     if (!todos) return;
     for (const todo of todosForRecord(record, config)) {
+      // One person, several messages, one thing (a file plus its description, a notice split in two):
+      // fold into the recent todo from the same sender instead of adding a second one.
+      const target = todos.findMergeTarget({ groupId: todo.group_id, sender: todo.sender, sentAtMs: todo.created_at });
+      if (target) {
+        todos.mergeInto(target, todo);
+        log.info(`待办合并 [${todo.group_name}] ${todo.title.slice(0, 60)} → 已有 ${target.title.slice(0, 40)}`);
+        continue;
+      }
       if (!todos.add(todo)) continue;
       status.todosSinceStart += 1;
       log.info(`待办 [${todo.group_name}] ${todo.title.slice(0, 60)} | 截止 ${todo.due || '未识别'}`);

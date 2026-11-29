@@ -268,7 +268,7 @@ test('forwards, images, announcements and recalls end up in the files Muse reads
   assert.deepEqual(written.map(todo => [todo.message_id, todo.sender, todo.due, todo.recalled_at ?? null]), [
     [`123456:${forward.msg.id}#1`, '辅导员', '2026-11-28', '2026-11-27T16:30:00.000Z'],
     [`123456:${forward.msg.id}#3`, '老师', null, '2026-11-27T16:30:00.000Z'],
-    ['123456:notice:f1', '群公告', '2026-12-04', null],
+    ['123456:notice:f1', '群公告', '2026-11-30', null],
   ]);
 
   // replay over the same files rebuilds the same todos, recalls included.
