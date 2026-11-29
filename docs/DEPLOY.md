@@ -2,6 +2,7 @@
 
 > 目标：让 openmuse-qq 常驻运行，持续保存选定群的消息，供 AI 助手读取。
 > 部署出来的只有一个后台服务，没有界面；只有首次登录时需要人用手机 QQ 扫码。
+> 给 Muse 用：不用看这篇，把 [MUSE_DEPLOY.md](../MUSE_DEPLOY.md) 交给 Muse，它会在 InstaBox 机器上按那份清单部署。
 
 ## 1. 准备
 
@@ -15,6 +16,7 @@
 
 | 机器 | 能否使用 | 说明 |
 | --- | --- | --- |
+| 给 Muse 用 | 只能用 InstaBox 机器 | Muse 只能通过 InstaBox 连接器在机器上执行命令、取文件；它没有 SSH，连不上你自己的 VPS。按 [MUSE_DEPLOY.md](../MUSE_DEPLOY.md) 部署 |
 | 有 Docker 的 VPS 或服务器 | 可以 | 用 Docker 方式（第 4 节），也可以用脚本方式 |
 | 不能运行 Docker 的容器或沙盒 | 可以 | 用脚本方式（第 3 节） |
 | 会定时休眠的机器 | 可以 | 需要外部定时唤醒。休眠期间的消息在唤醒后由 QQ 补推，`maxAgeMinutes`（默认 24 小时）以内的都会保存 |
@@ -30,10 +32,18 @@ scripts/install.sh
 ```
 
 ```bash
-OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
+bash scripts/service.sh start
 ```
 
-用 VNC 查看 QQ 窗口（先 `ssh -L 5900:127.0.0.1:5900 …`，再连接 `localhost:5900`）：
+等 20~30 秒，截一张屏幕：
+
+```bash
+node src/main.mjs qr
+```
+
+把输出的 `data/qr.png` 取回来显示在屏幕上，用手机 QQ 的摄像头扫。二维码大约 2 分钟过期，过期了 `bash scripts/service.sh restart` 再截一次。
+
+也可以用 VNC 直接看 QQ 窗口：`OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh`，先 `ssh -L 5900:127.0.0.1:5900 …`，再连接 `localhost:5900`。
 
 - 二维码能显示，扫码后日志出现 `QQ <号> 已登录`：这台机器可以使用。
 - 二维码加载不出来，或者扫码后一直转圈、提示网络错误：网络不通，换一台机器。QQ 自己的输出在 `data/qq.log`。
@@ -45,14 +55,14 @@ OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
 scripts/install.sh
 ```
 
-脚本会安装系统依赖（自动选择 Debian 13 / Ubuntu 24.04 以后改名的 `t64` 库；包括读取 PDF 和旧版 Office 文件文字用的 `poppler-utils`、`catdoc`），把 Linux QQ 下载安装到 `/opt/QQ`（已安装则跳过），编译原生引导器，最后运行一次 `doctor`。需要 root 或 sudo。
+脚本会安装系统依赖（自动选择 Debian 13 / Ubuntu 24.04 以后改名的 `t64` 库；包括读取 PDF 和旧版 Office 文件文字用的 `poppler-utils`、`catdoc`，截屏扫码用的 `x11-apps`），把 Linux QQ 下载安装到 `/opt/QQ`（已安装则跳过），编译原生引导器，最后运行一次 `doctor`。需要 root 或 sudo。
 
 - 自动下载 QQ 失败时，指定一个能下载的安装包：`QQ_DEB_URL=https://…/linuxqq.deb scripts/install.sh`。
 - QQ 已经装好时跳过下载：`SKIP_QQ=1 scripts/install.sh`。
 - 机器需要通过 `HTTPS_PROXY` 上网时，脚本下载 QQ 也会走这个代理。
 - 可选：装了 LibreOffice 时，旧格式的 `.doc` `.xls` `.ppt` 改用它转换后提取，结果更准（`apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress`，约 300 MB）。`doctor` 输出的 `fileText` 列出了哪些工具可用。
 
-首次启动时打开 VNC 扫码：
+首次启动后扫码登录：`bash scripts/service.sh start`，再 `node src/main.mjs qr` 截屏（见第 2 节），或者打开 VNC：
 
 ```bash
 OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
@@ -102,10 +112,10 @@ node src/main.mjs watch 123456789 987654321
 Docker 方式由 `restart: unless-stopped` 负责重启。脚本方式：
 
 ```bash
-setsid nohup bash -c 'while :; do scripts/run.sh; code=$?; { [ "$code" = 0 ] || [ "$code" = 3 ]; } && break; sleep 10; done' >> data/run.log 2>&1 < /dev/null &
+bash scripts/service.sh start      # 后台运行；stop 停止，restart 重启，status 看状态
 ```
 
-异常退出 10 秒后重启；正常停止（退出码 0）或被踢下线（退出码 3，需要人重新登录）时不再重启。停止：`pkill -f scripts/run.sh`，QQ 会一起停止。
+它在后台循环运行 `scripts/run.sh`，日志追加到 `data/run.log`：异常退出 10 秒后重启；正常停止（退出码 0）或被踢下线（退出码 3，需要人重新登录）时不再重启。`bash scripts/service.sh stop` 停止，QQ 会一起停止。有 systemd 的机器也可以写一个 service 单元运行 `scripts/run.sh`。
 
 退出码：`0` 正常停止；`1` QQ 退出或启动失败；`3` 被踢下线（例如在别处登录了同一个号），`status.json` 的 `state` 为 `offline`。
 
@@ -147,7 +157,8 @@ git pull
 
 ## 9. 常见问题
 
-- **二维码过期**：刷新后重新扫。
+- **二维码过期**：`bash scripts/service.sh restart`，再 `node src/main.mjs qr` 截一张新的；用 VNC 时直接点刷新。
+- **`qr` 截出来的图里没有二维码**：QQ 可能还没启动完，等 10 秒再截；图上是转圈或网络错误时，见第 1 节，这台机器连不上 QQ 的登录服务器。
 - **扫码被拒绝**：必须用手机 QQ 的摄像头对着屏幕扫，不能扫保存的图片。
 - **登录一直转圈**：网络问题，见第 1 节的机器说明，换一台能直连 QQ 登录服务器的机器。
 - **`install.sh` 下载 QQ 失败**：无法访问腾讯的下载服务器。用 `QQ_DEB_URL` 指定安装包，或者先手动装到 `/opt/QQ` 再运行 `SKIP_QQ=1 scripts/install.sh`。

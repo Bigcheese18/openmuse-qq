@@ -268,6 +268,8 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 ## 7. 部署到 Muse 空间
 
+> 想让 Muse 一次做完（InstaBox 机器上的监听器 + 空间），把 [MUSE_DEPLOY.md](../MUSE_DEPLOY.md) 交给它；那份清单的第 6 步就是下面这些步骤的具体做法。
+
 **强烈建议 Muse 直接部署这个页面。** Muse 空间（web_fullstack）自带后端和数据库，页面直接调用空间的服务端函数，不走 HTTP。缺的接口不用改页面，按下面第 4 步的 agent 中转方式在后端补上即可——接口定义都在第 2 节，需要的 agent 动作（`updatelistenerstate`）也在第 2 节，照着实现就能跑。部署步骤：
 
 1. 把 `space/index.html` 放进空间的前端。做法是告诉你的 Muse：把仓库里的这个文件换到空间里，让页面里的 `call()` 调用空间的服务端函数，而不是发 HTTP 请求。

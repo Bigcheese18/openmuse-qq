@@ -5,6 +5,20 @@
 > [!WARNING]
 > 非官方项目，与腾讯无关。挂接 QQ 客户端可能违反《QQ 软件许可及服务协议》，账号有被限制或封禁的风险。建议使用小号，风险自负。
 
+## 一句话部署到 Muse
+
+在 Muse 里连好 InstaBox 连接器，然后发一句话：
+
+> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 MUSE_DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台机器跑监听器，再建一个「QQ群待办监听」空间。
+
+Muse 会按 [MUSE_DEPLOY.md](MUSE_DEPLOY.md) 执行：开机器 → 安装 → 启动 → 把二维码截图发给你扫 → 选群 → 建空间 → 首次同步和验证。你只需要：
+
+1. 准备一个 QQ 小号，并确认知道封号风险；
+2. 用手机 QQ 的「扫一扫」扫 Muse 发来的二维码截图。截图要显示在**另一块屏幕**上（电脑、平板），不能用同一部手机扫自己屏幕上的图；
+3. 告诉 Muse 要读哪些群。
+
+**为什么是 InstaBox 机器，不是 VPS**：Muse 空间的后端连不上任何机器，每次同步都是派 Muse 的 agent 通过 InstaBox 连接器在机器上执行命令、取回消息和图片。Muse 没有 SSH，连不上你自己的 VPS，所以给 Muse 用的监听器只能装在 InstaBox 机器上。VPS / Docker 方式适合能 SSH 的 AI 或手动部署，见下面的「快速开始」和 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
 ## 工作方式
 
 ```
@@ -27,17 +41,20 @@ AI 助手：node src/main.mjs new 读取新消息（附图片路径、文件内�
 
 ## 快速开始
 
-部署前先确认这台机器能登录 QQ，方法见 [docs/DEPLOY.md](docs/DEPLOY.md#2-验证登录)。
+手动部署（不经过 Muse）。部署前先确认这台机器能登录 QQ，方法见 [docs/DEPLOY.md](docs/DEPLOY.md#2-验证登录)。
 
 不用 Docker（Debian / Ubuntu，需要 Node.js 22+，以及 root 或 sudo）：
 
 ```bash
-scripts/install.sh
+bash scripts/install.sh
 ```
 
 ```bash
-OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh
+bash scripts/service.sh start      # 后台运行，崩溃后自动重启，日志在 data/run.log
+node src/main.mjs qr               # 等 20~30 秒后截屏，得到 data/qr.png
 ```
+
+把 `data/qr.png` 显示在屏幕上，用手机 QQ 的摄像头扫。也可以用 VNC 扫码：`OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh`。
 
 使用 Docker：
 
@@ -49,7 +66,7 @@ docker compose build
 OPENMUSE_VNC=1 docker compose up -d
 ```
 
-首次登录时，VNC 只监听本机 5900 端口：先用 `ssh -L 5900:127.0.0.1:5900 …` 建立隧道再连接，然后用手机 QQ 的摄像头扫屏幕上的二维码。登录状态保存在磁盘上，之后启动时去掉 `OPENMUSE_VNC=1`，一般不需要重新扫码。
+用 VNC 时，VNC 只监听本机 5900 端口：先用 `ssh -L 5900:127.0.0.1:5900 …` 建立隧道再连接，然后用手机 QQ 的摄像头扫屏幕上的二维码。Docker 方式也可以不开 VNC，用 `docker compose exec openmuse-qq node src/main.mjs qr` 截屏。登录状态保存在磁盘上，之后启动时去掉 `OPENMUSE_VNC=1`，一般不需要重新扫码。
 
 登录后选择要读取的群：
 
@@ -68,6 +85,8 @@ node src/main.mjs watch 123456789 987654321
 | 命令 | 作用 |
 | --- | --- |
 | `scripts/run.sh` | 启动：虚拟屏幕、可选的 VNC、QQ 和消息采集（即 `node src/main.mjs start` 加上屏幕） |
+| `scripts/service.sh start\|stop\|restart\|status` | 在后台运行 `run.sh`，异常退出 10 秒后自动重启；日志在 `data/run.log`。等待扫码时 `restart` 会换一张新的二维码 |
+| `node src/main.mjs qr [--out 文件]` | 把虚拟屏幕截成 PNG（默认 `data/qr.png`），不开 VNC 也能扫码登录；同时显示当前状态（等待扫码 / 已登录） |
 | `node src/main.mjs new [--since 游标] [--text] [--settle 10]` | 读取上次之后的全部新消息（含转发内容、图片路径、文件及其中的文字、群公告、撤回）和新游标。`--settle` 把最近几分钟和还在连发的消息留到下次。AI 助手每次同步时调用 |
 | `node src/main.mjs health [--json]` | 检查是否在正常接收：程序在不在跑、QQ 是否在线、多久没有新消息、磁盘还剩多少。退出码 `0` 正常、`1` 需要注意、`2` 有问题。AI 助手每次同步前调用，不正常时提醒用户 |
 | `node src/main.mjs review [--days 7] [--known 文件\|-]` | 抽查：关键词规则挑出、但空间里没有记录的消息（`--known` 给出空间里已有记录的消息 id）。AI 助手每周调用一次 |
@@ -109,6 +128,7 @@ node src/main.mjs watch 123456789 987654321
 
 | 文档 | 内容 |
 | --- | --- |
+| [MUSE_DEPLOY.md](MUSE_DEPLOY.md) | 给 Muse 的一句话部署清单：InstaBox 机器上的安装、扫码登录、选群，以及空间的搭建和验证 |
 | [docs/SPACE.md](docs/SPACE.md) | 读取消息的方法（`new` 命令和游标）、全部输出文件的格式、Webhook |
 | [docs/SPACE-UI.md](docs/SPACE-UI.md) | 待办页面需要的后端接口、字段、同步和导入规则、每个按钮调用的接口 |
 | [space/index.html](space/index.html) | 待办页面：单个文件，不用构建；直接用浏览器打开就是演示模式 |
@@ -121,6 +141,7 @@ node src/main.mjs watch 123456789 987654321
 - 本项目新写的部分（消息转文本、合并转发、图片、群公告、撤回、群列表）已在真实账号上跑通过：2026-11-28 在 InstaBox 机器上，Linux QQ 3.2.34-53644，QQ 号 2123862754，扫码登录后上线，消息实时流入，43 个群在读。首次部署时仍请按 [docs/DEPLOY.md](docs/DEPLOY.md#7-上线检查) 的上线检查逐项确认。
 - 群文件下载、合并转发里的图片、群公告图片、主动补收历史消息是之后加的，还没有在真实账号上跑过，上线检查里有对应的项目。从文件中提取文字的部分用真实的 Word、Excel、PowerPoint（新旧格式）、PDF 和 GBK 编码的文本文件测试过。
 - 安装和启动脚本在 Ubuntu 24.04 上实测过，下载 QQ 安装包这一步除外。Docker 镜像还没有完整构建过。
+- `scripts/service.sh` 和截屏扫码的 `qr` 命令是为 Muse 一句话部署新加的：截屏转 PNG 有自动测试，但还没有在真实的 QQ 登录界面上跑过，首次使用时请确认截图里能看到二维码。
 
 ## 资源占用
 
