@@ -22,7 +22,7 @@
 ### 部署前，先向用户要齐这四样（缺一不可）
 
 1. **QQ 登录**：一个 QQ 号（建议小号；非官方挂接有被限制/封号风险，见 `../../docs/DEPLOY.md`）。首次登录必须由用户本人用**手机 QQ 摄像头扫码**（二维码约 2 分钟过期，从相册识别不行），你无法代劳——在部署机器上运行 `node src/main.mjs qr` 截屏，把截图显示给用户，让他用手机对着屏幕扫，等他扫完。
-2. **部署机器**：一台 **InstaBox 机器**（Debian / Ubuntu）。你在机器上执行命令、取图片和文件，唯一的通道是 InstaBox 连接器；Muse 没有 SSH，连不上用户自己的 VPS 或家里的盒子，监听器装在那里同步就读不到消息。先确认 InstaBox 连接器在你手里可用，再往下走。
+2. **部署机器**：一台常开的 Linux 机器（Debian / Ubuntu），二选一：用户的 **VPS**（用户给 IP、SSH 端口、账号和密码，你用 SSH 登录，取文件用 `scp`），或 **InstaBox 云沙盒**（你用 InstaBox 连接器执行命令、取文件）。部署完以后每 30 分钟的同步也走这条通道，派出去的 agent 要能自己登录上去（不要把密码写进空间源码），所以先确认这条通道在你手里可用，再往下走。
 3. **群名单**：要读取哪些 QQ 群（群号或群名）。账号加入的全部群可以用 `node src/main.mjs groups` 列出来给用户勾选，不要默认全读。
 4. **日历去向**：待办的「加入日历」写的是用户**真实的手机/Google 日历**（由你经日历工具写入），不是页面内的假日历。确认用户用的日历和你能调用的日历工具是同一套。
 
@@ -30,7 +30,7 @@
 
 按 `../../docs/DEPLOY.md` 执行，要点：
 
-- 在 InstaBox 机器上用脚本方式：`bash scripts/install.sh` 装依赖和 Linux QQ，`bash scripts/service.sh start` 后台启动，`node src/main.mjs qr` 截屏扫码（具体命令和判据见 `../../docs/MUSE-DEPLOY.md` 第 2~5 节）。
+- 用脚本方式：`bash scripts/install.sh` 装依赖和 Linux QQ，`bash scripts/service.sh start` 后台启动，`node src/main.mjs qr` 截屏扫码（具体命令和判据见 `../../docs/MUSE-DEPLOY.md` 第 2~5 节）。
 - 登录成功后设读取名单：`node src/main.mjs watch 群号1 群号2 …`（写的是保存后**全部**要读的群）。
 - 验证：`node src/main.mjs health` 第一行是「正常」、`node src/main.mjs new --text --settle 10` 能读到消息（第一次不带 `--since`，读最近 24 小时，末行给出游标）。
 - 消息读取的完整约定（游标、`--settle 10` 的含义、图片/文件/公告/撤回格式）见 `../../docs/SPACE.md`，同步 agent 的判断要按它来。
@@ -70,5 +70,5 @@
 ### 已知边界（不要对用户许诺做不到的）
 
 - 后端跑在 Muse 平台上，不是拿到源码就能在任意服务器自托管：`spawnTask` 派 agent、每 30 分钟的 managedCronJobs、日历工具都是平台能力。换平台等于重写调度层，接口契约（SPACE-UI.md）可复用。
-- 你执行命令的通道（InstaBox 连接器）与日历工具是你所在环境的配置，不在本仓库里；部署前先确认这两样在你手里真实可用，不可用就停下来告诉用户缺什么。
+- 你执行命令的通道（SSH 或 InstaBox 连接器）与日历工具是你所在环境的配置，不在本仓库里；部署前先确认这两样在你手里真实可用，不可用就停下来告诉用户缺什么。
 - QQ 登录态保存在部署机器上，机器重置/登录失效时需要用户重新扫码，你无法代扫。

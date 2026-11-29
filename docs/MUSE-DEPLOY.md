@@ -1,32 +1,35 @@
 # 用这个仓库部署 QQ 群待办（给 Muse 的执行清单）
 
-> 目标：别人把这个仓库地址发给自己的 Muse，Muse 照着这篇从上到下执行，把整套东西部署出来：InstaBox 机器上的**监听器** + Muse 里的**「QQ群待办监听」空间**。
+> 目标：别人把这个仓库地址发给自己的 Muse，Muse 照着这篇从上到下执行，把整套东西部署出来：一台 VPS 或云沙盒上的**监听器** + Muse 里的**「QQ群待办监听」空间**。
 > 这篇只讲部署顺序和接线。接口和同步规则的权威约定在 [SPACE-UI.md](SPACE-UI.md) 和 [SPACE.md](SPACE.md)；人工部署和原理见 [DEPLOY.md](DEPLOY.md) 和 [README](../README.md)。
 
-用户发给 Muse 的话：
+用户发给 Muse 的话（二选一）：
 
-> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台机器跑监听器，再建一个「QQ群待办监听」空间。
+> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：监听器装在我的 VPS 上（IP：…，SSH 端口：22，账号：root，密码：…），再建一个「QQ群待办监听」空间。
+
+> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台云沙盒跑监听器，再建一个「QQ群待办监听」空间。
 
 ---
 
 ## 0. 先说清楚
 
-### 整体结构：为什么一定要用 InstaBox，不能用 VPS
+### 整体结构：为什么要一台 VPS 或云沙盒
 
 ```
  Muse 空间「QQ群待办监听」（页面 + 后端 + 数据库 + 每 30 分钟的定时同步）
-   │  后端连不上任何机器，只能派 agent（spawnTask）去做
+   │  空间里跑不了 QQ，后端也连不上任何机器，只能派 agent（spawnTask）去做
    ▼
- Muse agent ──InstaBox 连接器（执行命令、取文件）──► InstaBox 机器
-   │                                                └─ openmuse-qq + Linux QQ（Xvfb 虚拟屏幕）
-   │                                                     └─ data/：群消息、图片、群文件、状态
-   ├──日历工具──► 用户配对的手机日历
-   └──✗──► 你自己的 VPS          （Muse 没有 SSH，连不上）
+ Muse agent ──SSH 或 InstaBox 连接器（执行命令、取文件）──► 部署机器：用户的 VPS，或 InstaBox 云沙盒
+   │                                                        └─ openmuse-qq + Linux QQ（Xvfb 虚拟屏幕）
+   │                                                             └─ data/：群消息、图片、群文件、状态
+   └──日历工具──► 用户配对的手机日历
 ```
 
+- Linux QQ 要一台常开的 Linux 机器挂着，Muse 空间里跑不了。所以监听器装在**用户的 VPS** 或 **InstaBox 云沙盒**上，两种都行。
 - 空间后端不能主动连接任何机器。同步、群名单、运行状态、日历都是后端派 Muse 的 agent 去做，agent 做完再调后端动作回报（第 7 节）。
-- agent 在部署机器上执行命令、取图片和文件，唯一的通道是 **InstaBox 连接器**。Muse 没有 SSH，**连不上用户自己的 VPS 或服务器**：监听器装在 VPS 上，同步就读不到消息。所以这份清单只用 InstaBox 机器。
-- VPS、Docker、SSH 隧道 + VNC 的部署方式留给能 SSH 的 AI 或人工，见 [DEPLOY.md](DEPLOY.md)。
+- agent 到部署机器上执行命令、取图片和文件的通道：VPS 用 **SSH**（用户给的 IP、端口、账号、密码；取文件用 `scp`），云沙盒用 **InstaBox 连接器**（取文件用它的文件接口）。
+- 部署完以后，每 30 分钟的定时同步也走这条通道，而且没有人在旁边，所以派出去的 agent 必须能**自己登录**这台机器（第 1 节第 3 条）。
+- Docker、SSH 隧道 + VNC 的部署方式留给人工，见 [DEPLOY.md](DEPLOY.md)。
 
 ### 什么能做到，什么不能一键（别把做不到的说成能做到）
 
@@ -42,11 +45,11 @@
 
 - **按顺序执行**，每步检查“成功判据”；不满足就按“失败时”处理，不要跳步，不要自己发明替代方案。
 - 标 **【停：问用户】** 的地方，必须等用户回复或操作完再继续。
-- 第 2~5 步的命令全部用 **InstaBox 连接器在同一台机器上**执行。记下两个值，第 6 步要用：
-  - `<HOST>`：这台机器在 InstaBox 里的名字；
+- 第 2~5 步的命令全部在**同一台部署机器**上、用第 1 节确认的通道执行。记下两个值，第 6 步要用：
+  - `<HOST>`：VPS 写 SSH 登录目标，如 `root@1.2.3.4`，端口不是 22 就带上端口，如 `root@1.2.3.4（端口 2222）`；云沙盒写这台机器在 InstaBox 里的名字；
   - `<DIR>`：安装目录的绝对路径，默认 `$HOME/openmuse-qq`，用 `cd ~/openmuse-qq && pwd` 得到。
 - 群消息、图片、群文件只留在这台机器和用户自己的 Muse 空间里，不要发到别处。
-- 机器休眠或到了时长上限，命令会失败：先 resume 这台机器再重试一次。QQ 会话会保留，不用重新扫码。
+- 云沙盒休眠或到了时长上限，命令会失败：先 resume 这台机器再重试一次。QQ 会话会保留，不用重新扫码。VPS 连不上时重试一次，还不行就请用户检查 VPS 是否开着、IP 和密码有没有改。
 
 ## 1. 一次问清楚 【停：问用户】
 
@@ -54,14 +57,18 @@
 
 1. **用 QQ 小号。** 这是非官方挂接，账号有被限制或封禁的风险。同一个号同一时间只能登录一个电脑端：这台机器登录后，用户其他电脑上的 QQ 会被踢下线。
 2. **扫码要两样东西**：一部登录了这个 QQ 号的手机，和另一块能显示图片的屏幕（电脑、平板）。用手机 QQ 的「扫一扫」对准屏幕上的二维码。**不能**用同一部手机扫自己屏幕上的图，也不能从相册识别，QQ 会拒绝。
-3. **InstaBox 连接器**已经连好（没有就先让用户连上）。
+3. **部署机器**，二选一：
+   - **用户的 VPS**：要 IP、SSH 端口（默认 22）、账号和密码，账号要是 root 或者能用 sudo。拿到后先登录执行一次 `echo ok`，确认连得上。
+   - **InstaBox 云沙盒**：确认 InstaBox 连接器已经连好（没有就先让用户连上），第 2 步新开一台。
+
+   用 VPS 时，定时同步每 30 分钟要重新登录这台 VPS，那时没有人在旁边。最好第一次用密码登录后改用密钥：在你执行 ssh 的地方生成一对密钥（`ssh-keygen -t ed25519`），把公钥追加到 VPS 的 `~/.ssh/authorized_keys`。不管用哪种方式，**不要把密码写进空间源码**：`actions.ts` 里交给 agent 的任务说明会被原样快照进这个仓库。派出去的 agent 登录不了时，告诉用户，改用云沙盒。也提醒用户，密码会留在对话记录里，改用密钥后可以把 VPS 密码改掉。
 4. **要读哪些群**：可以登录后看着群列表再选（第 5 步），不要默认全读。
 5. **手机日历**：是否已在 Muse 里配对手机。确认用户用的日历和你能调用的日历工具是同一套。
 6. 时区默认北京时间（Asia/Shanghai）。全天事件用截止日当天的 UTC 零点（[SPACE-UI.md §2](SPACE-UI.md#2-后端接口) 时区硬规则）。
 
-## 2. 准备 InstaBox 机器
+## 2. 准备部署机器
 
-用 InstaBox 新建一台机器，或者用用户指定的机器。能选配置时选：Debian 12/13 或 Ubuntu 22.04/24.04，x64 或 arm64，至少 2 核、4 GB 内存、10 GB 磁盘（实测读 43 个群时整机用约 1 GB 内存，见 README「资源占用」）。
+用 VPS 就用用户给的那台；用云沙盒就用 InstaBox 新建一台，或者用用户指定的机器。能选配置时选：Debian 12/13 或 Ubuntu 22.04/24.04，x64 或 arm64，至少 2 核、4 GB 内存、10 GB 磁盘（实测读 43 个群时整机用约 1 GB 内存，见 README「资源占用」）。
 
 ```bash
 uname -m; . /etc/os-release && echo "$ID $VERSION_ID"; node -v 2>/dev/null || echo "no node"; git --version 2>/dev/null || echo "no git"
@@ -76,7 +83,7 @@ uname -m; . /etc/os-release && echo "$ID $VERSION_ID"; node -v 2>/dev/null || ec
   sudo apt-get install -y nodejs git
   ```
 
-- **失败时**：不是 Debian/Ubuntu，或者没有 root 也没有 sudo：换一台机器。
+- **失败时**：不是 Debian/Ubuntu，或者没有 root 也没有 sudo：云沙盒就换一台；VPS 就告诉用户原因，停下。
 
 ## 3. 安装并启动监听器
 
@@ -110,7 +117,7 @@ node src/main.mjs qr
 
 它把虚拟屏幕截成 PNG（默认 `data/qr.png`），输出两行：图片的完整路径，和 `# state=…`。
 
-1. **马上**用 InstaBox 的文件接口把这张图取回来，在对话里显示给用户。二维码大约 2 分钟过期，动作要快。
+1. **马上**把这张图取回来（VPS 用 `scp`，云沙盒用 InstaBox 的文件接口），在对话里显示给用户。二维码大约 2 分钟过期，动作要快。
 2. 告诉用户：打开手机 QQ →「扫一扫」→ 对准**另一块屏幕**上的这张图 → 在手机上确认登录。
 3. 每 10 秒检查一次，最多 3 分钟：
 
@@ -121,7 +128,7 @@ node src/main.mjs qr
 - **成功判据**：`"state": "online"`，日志里有 `QQ <号> 已登录，开始保存…的消息`。
 - **失败时**：
   - 用户说过期了、扫不出来，或者 3 分钟还没登录上：`bash scripts/service.sh restart`，等 30 秒，重新 `node src/main.mjs qr`，再取图显示一次。
-  - 截图上没有二维码，或者扫码后一直转圈、提示网络错误：这台机器连不上 QQ 的登录服务器（见 [DEPLOY.md「选择机器」](DEPLOY.md#选择机器)）。换一台 InstaBox 机器，从第 2 步重来。
+  - 截图上没有二维码，或者扫码后一直转圈、提示网络错误：这台机器连不上 QQ 的登录服务器（见 [DEPLOY.md「选择机器」](DEPLOY.md#选择机器)）。云沙盒就新开一台 InstaBox 机器，从第 2 步重来；VPS 就告诉用户这台连不上 QQ，停下。
   - 截图上是一个需要点击的按钮或弹窗，不是二维码：把截图发给用户说明情况。这种情况需要用 VNC 点击（DEPLOY.md 第 2 节），超出本清单范围，停下。
 
 ## 5. 选择读取的群 【停：问用户】
@@ -145,13 +152,20 @@ node src/main.mjs health
 
 1. **后端**：`space/backend/server/actions.ts`、`schema.ts` 放进空间的 `server/src/`；`space/backend/drizzle/` 的 0001~0011 号迁移**按编号顺序**全部应用；`space/backend/space.json` 照搬名称、runtime、入口 `client/dist/index.html` 和 `managedCronJobs`（每 30 分钟执行一次 `requestSync`）。
 2. **前端**：`space/frontend/client/` 放进空间的 `client/`，`package.json`、`tsconfig.base.json`、`server/tsconfig.json` 一并对齐。`@hatch/space-sdk` 由平台提供（`file:` 指向平台运行时），不要从 npm 装。页面经 `createActionClient` 按动作名直接调后端，不走 HTTP。
-3. **换掉作者自己的值**：源码里写的是作者的机器、目录和空间。全部查找替换（只出现在字符串、注释和元信息里）：
+3. **换掉作者自己的值**：源码里写的是作者的机器、目录和空间（作者用的是 InstaBox 云沙盒 `ev`）。按下表查找替换（只出现在字符串、注释和元信息里）：
 
    | 原文 | 出现在 | 换成 |
    | --- | --- | --- |
    | `/data/home/openmuse-qq` | `actions.ts` 交给 agent 的任务说明 | `<DIR>` |
-   | `ev`（「InstaBox 机器 ev」「在 ev 上执行」、`host` 的默认值 `"ev"`） | `actions.ts` | `<HOST>` |
+   | 整词 `ev`（「InstaBox 机器 ev」「在 ev 上执行」、`host` 的默认值 `"ev"`） | `actions.ts`，`schema.ts` 的注释 | `<HOST>`。只换整词，`event`、`every`、`review` 里的 `ev` 不要动 |
    | `qqqun-dai-ban-jian-ting-2` | `actions.ts`、`space.json`、`client/index.html`、`package.json` | `<SLUG>` |
+
+   用 VPS 时，`actions.ts` 的任务说明再改三处，让同步 agent 走 SSH：
+   - 「用 InstaBox 连接器在 <HOST> 上执行」改成「SSH 登录 <HOST> 执行」（三处）；
+   - 「跑在用户的 InstaBox 机器 <HOST> 上」改成「跑在用户的 VPS <HOST> 上」；
+   - 「只有命令失败时（<HOST> 休眠或到时长上限），才先 resume <HOST> 再重试一次」改成「只有命令失败时才重试一次」（三处）。
+
+   取图那句已经写了「用 InstaBox 的文件接口或 scp 取回」，不用改。改完在 `actions.ts` 里搜一遍 `InstaBox`：用 VPS 时，只应该剩下取图那句和代码注释。
 
 4. **构建并先验本地闭环**：构建通过后打开页面，能手动加一条待办、打勾、删除，再继续。
 
@@ -163,7 +177,7 @@ node src/main.mjs health
 
 后端动作都已实现，你要确认 agent 那一侧的流程跑得通。逐项的做法（同步的 5 个步骤、待命助手的轮询、日历的建删和回报、群名单保存）写在 [space/frontend/README.md「第三步：接线」](../space/frontend/README.md#第三步接线接口与-agent-流程)，这里只列要点：
 
-- **同步**：`requestSync` 只发起、立即返回，由 agent 在 `<HOST>` 上依次执行 `node src/main.mjs health --json` 和 `node src/main.mjs new --since <游标> --text --settle 10`（`more=true` 就续读），按 [SPACE-UI.md §4](SPACE-UI.md#4-同步和导入) 的结构化规则逐条判断，用 InstaBox 文件接口取回需要看的图片和文件，经 `updateListenerState` 写回 `data/status.json`、`data/groups.json`，最后调一次 `importJudgedTodos`（只新增，删过的永不再导入）。不要用旧的 `importListenerTodos`。
+- **同步**：`requestSync` 只发起、立即返回，由 agent 在 `<HOST>` 上依次执行 `node src/main.mjs health --json` 和 `node src/main.mjs new --since <游标> --text --settle 10`（`more=true` 就续读），按 [SPACE-UI.md §4](SPACE-UI.md#4-同步和导入) 的结构化规则逐条判断，用同一条通道取回需要看的图片和文件（VPS 用 `scp`，云沙盒用 InstaBox 文件接口），经 `updateListenerState` 写回 `data/status.json`、`data/groups.json`，最后调一次 `importJudgedTodos`（只新增，删过的永不再导入）。不要用旧的 `importListenerTodos`。
 - **待命助手**：页面打开时 `warmUpAgent` 预热一个 agent，每 5 秒 `pollAgentCommands` 领命令，待命约 3 分钟，状态经 `getAgentStatus` 显示「助手启动中 / 助手已就位」。被唤作待命时，领到命令立刻执行并回报，没命令就轮询到轮次结束。
 - **日历**：`requestCalendar` / `requestCalendarBatch` 记 pending 并派 agent；你在用户真实日历里建/删事件（先查重），再调 `confirmCalendar` 回报成败和事件 ID。60 秒没有回报就判失败，所以日历命令要优先办。
 - **群名单**：`saveGroups` 存为待应用并派 agent；你在 `<HOST>` 上执行 `node src/main.mjs watch …`，再 `updateListenerState` 回写。
@@ -174,7 +188,7 @@ node src/main.mjs health
 请用户在一个在读的群里（最好是只有自己和小号的测试群）发一条「测试 作业 明天交」，然后逐项检查：
 
 - [ ] 机器上 `node src/main.mjs health` 正常，`node src/main.mjs new --text --hours 1 | tail -n 5` 里有这条测试消息（这条命令只读，不动空间里保存的游标）。
-- [ ] 打开空间页面，等到「助手已就位」；点「刷新」触发同步：测试消息变成待办，已有的行不变；再同步一次不重复导入。同步带 `--settle 10`，最近 10 分钟的消息留到下一次，所以测试待办可能要等下一次同步才出现。
+- [ ] 打开空间页面，等到「助手已就位」；点「刷新」触发同步：测试消息变成待办，已有的行不变；再同步一次不重复导入。同步带 `--settle 10`，最近 10 分钟的消息留到下一次，所以测试待办可能要等下一次同步才出现。同步是后端另派的 agent 做的，它能读到消息，就说明没人在旁边时它也登录得上这台机器。
 - [ ] 状态栏显示「在听」和群数；「读取哪些群」能列出第 5 步选的群；改一次名单保存，几分钟后 `node src/main.mjs groups` 与页面一致。
 - [ ] 删掉测试待办，下次同步不再把它导回来。
 - [ ] 配对了手机时：点一条待办的「加入日历」，手机日历里出现事件、卡片变「已在日历」；再「移出」，事件消失，没有重复。
@@ -188,7 +202,8 @@ node src/main.mjs health
 
 ```
 QQ 群待办已部署
-- 监听器：InstaBox 机器 <HOST>，目录 <DIR>，QQ 已登录，在读 N 个群
+- 监听器：<VPS 或 InstaBox 云沙盒> <HOST>，目录 <DIR>，QQ 已登录，在读 N 个群
+- 登录方式（用 VPS 时）：同步用密钥还是别的方式登录；已改用密钥的，建议你把 VPS 密码改掉
 - 空间：QQ群待办监听（<SLUG>），每 30 分钟自动同步，页面上也可以点「刷新」
 - 验收：<逐项结果，没验到的说明原因>
 - 需要你做的：别在其他电脑上登录这个 QQ 号（会把这台机器踢下线）；被踢或登录失效时，告诉我「重新扫码」
@@ -218,7 +233,8 @@ cd <DIR> && git pull && SKIP_QQ=1 bash scripts/install.sh && bash scripts/servic
 ## 禁止
 
 - 用户确认第 1 节之前，不要开始安装或登录。
-- 不要把群消息、图片、群文件、`data/` 目录发到 InstaBox 机器和用户自己的 Muse 空间以外的地方。
+- 不要把群消息、图片、群文件、`data/` 目录发到部署机器和用户自己的 Muse 空间以外的地方。
+- 不要把 VPS 密码写进空间源码、仓库、运行记录或给用户的报告。
 - 导入待办只新增，不覆盖用户改过、打过勾、加了日历、删掉的记录（SPACE-UI.md 第 4 节「只新增，不覆盖」）。
 - 不要改页面的界面习惯（SPACE-UI.md 第 1 节「页面行为（用户定）」）。
 - 不要改 `scripts/`、`src/`、`native/` 里的代码来绕过某个失败；把失败原因告诉用户。
