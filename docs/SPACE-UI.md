@@ -27,6 +27,7 @@
 - 每条待办标题下方 meta 行显示群名芯片和发送时间；无群名时显示「自己加的」。
 - 卡片上的日历按钮文案是「已在日历 / 加入日历」。
 - 日历报错红字占满卡片宽度正常换行（不要挤成窄条）。
+- 卡片只显示 3–4 行：标题、截止倒计时、一句话待办、活动时间一行；奖励、地点、报名方式、联系人、注意事项收进折叠的「详情」里，点开再看；联系人默认折叠。
 - 日历操作是乐观更新：点下立刻显示目标状态并标同步中，失败回滚并提示原因，重复点击排队。
 
 ## 2. 后端接口
@@ -41,7 +42,7 @@
 | `getsyncstatus` | `{}` | `{ "syncing": false, "lastSyncAt": …, "added": 3, "error": null }` | `added` 是最近一次同步新增的条数，`error` 是最近一次同步失败的原因。也认 `last_sync_at`、`added_count`、`last_error` |
 | `requestsync` | `{}` | 任意 | 只负责发起，立即返回。页面随后每 1.5 秒调用一次 `getsyncstatus`，直到 `syncing` 为 `false`（最多等 90 秒），再调用 `listtodos` |
 | `addtodo` | `{ "title": "买实验器材", "due_date": "2026-12-12" 或 null, "due_time": "18:00" 或 null }` | `{ "todo": Todo }` | 新建的记录。没有返回记录时，页面重新调用 `listtodos` |
-| `updatetodo` | `{ "id": …, 只包含改动的字段 }` | `{ "todo": Todo }` | 可能出现的字段：`title`；`due_date` 和 `due_time`（总是一起出现）；`in_calendar`。没有传的字段不要动。日历的处理见下 |
+| `updatetodo` | `{ "id": …, 只包含改动的字段 }` | `{ "todo": Todo }` | 可能出现的字段：`title`；`due_date` 和 `due_time`（总是一起出现）；`in_calendar`；`fields`（结构化字段对象）。没有传的字段不要动。日历的处理见下 |
 | `settodostatus` | `{ "id": …, "status": "done" }` | `{ "todo": Todo }` | `status` 为 `"open"` 或 `"done"`；撤销时会把原来的值送回 |
 | `deletetodo` | `{ "id": … }` | 任意 | 页面在 5 秒撤销时间过后才发出；用户在这之前关闭页面时立即发出。所以不需要「恢复」接口。删除后同一条消息不能再被导入，见第 4 节 |
 
@@ -101,8 +102,9 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 | `id` | string 或 number | 主键，调用时原样传回 | `_id` |
 | `kind` | `"todo"` 或 `"activity"` | `todo` 进待办列表（能打勾、加日历）；`activity` 进「活动与第二课堂」。缺省为 `todo` | |
 | `title` | string | 一句话标题，例如「第三次作业完成」 | |
-| `detail` | string | 说明：原话或摘要 | `description`、`summary`、`note` |
-| `due_date` | `"YYYY-MM-DD"` 或 null | 截止日期；活动是开始日期 | `dueDate`。没有 `due_date` 时也认 `due` / `due_at` / `deadline`，可以是完整时间，或 `todos.json` 的 `"2026-12-07 晚"` 写法 |
+| `detail` | string | 一句话待办：要做什么、交给谁；结构化信息进 `fields` | `description`、`summary`、`note` |
+| `due_date` | `"YYYY-MM-DD"` 或 null | 行动截止日期（交材料/报名/提交截止）；活动开始时间不进这里，进 `fields.event_time` | `dueDate`。没有 `due_date` 时也认 `due` / `due_at` / `deadline`，可以是完整时间，或 `todos.json` 的 `"2026-12-07 晚"` 写法 |
+| `fields` | object | 结构化字段（没有就空字符串）：`event_time`（活动时间）、`reward`（奖励/学分）、`location`（地点）、`how_to_apply`（报名方式/平台）、`contacts`（联系人/QQ 群）、`warnings`（禁止/注意事项） | 后端一个 `fields` JSON 列存这 6 个子字段；`listtodos` 原样返回，`updatetodo` / `importJudgedTodos` 接受 |
 | `due_time` | `"HH:MM"` 或 null | 截止时间。为空表示当天内截止，页面显示「当天截止」，过了当天才算过期 | `dueTime` |
 | `due_text` | string 或 null | 消息里描述时间的原话（「周五前」）；没有 `due_date` 时页面显示它 | `dueText`、`due_label` |
 | `place` | string 或 null | 活动地点 | `location` |
@@ -145,7 +147,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 | `group.id` / `group.name` | `group_id` / `group_name` |
 | `sender.name` | `sender`（群公告为「群公告」） |
 | `time`（ISO，带 `+08:00`） | `sent_at`：`Date.parse(time)` |
-| `text`、`forwarded`、`images`、`files` | AI 阅读后得出 `kind`、`title`、`detail`、`due_date`、`due_time`、`due_text`、`tags`。通知常常只在图片或文件里：「通知见图」要打开图片看，`[文件:…]` 要看下一行给出的内容（全文在 `.txt` 里） |
+| `text`、`forwarded`、`images`、`files` | AI 阅读后得出 `kind`、`title`、`detail`（一句话待办）、`due_date`（行动截止）、`due_time`、`due_text`、`tags`，以及 `fields` 里的 `event_time` / `reward` / `location` / `how_to_apply` / `contacts` / `warnings`。规则见第 4 节「提取规则（2026-11-29）」。通知常常只在图片或文件里：「通知见图」要打开图片看，`[文件:…]` 要看下一行给出的内容（全文在 `.txt` 里） |
 | `"kind": "recall"` 的记录 | 给 `message_ids` 含这个 id（或以 `id#` 开头）的记录写 `recalled_at` |
 
 由 `todos.json` 导入时：
@@ -182,6 +184,14 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 **撤回**：`new` 读到「撤回了〔id〕」（`"kind": "recall"`）时，找 `message_ids` 里有这个 id，或者有以 `id#` 开头的项（合并转发里的某一条）的记录，只给它写 `recalled_at`。规则见下面「只新增，不覆盖」的最后一条。
 
+**提取规则（2026-11-29，结构化输出）**：
+
+- **多个时间点拆开**：一条通知里有几个日期时分别输出。行动截止（交材料/报名/提交截止）当 `due_date`，倒计时只认它；活动日期写进 `fields.event_time`，不当截止。旧规则（优先取活动日期当截止）已废止，教训：2026-11-29「青春集市」卡片取了活动开始日 12/9，真正的行动节点是 12/3 前交材料。
+- **固定字段输出**：每条待办按 `title` / `detail`（一句话待办：要做什么、交给谁）/ `due_date` / `due_time` / `due_text` / `tags` + `fields`（`event_time`、`reward`、`location`、`how_to_apply`、`contacts`、`warnings`）输出，不生成一整段文字。字段宁空不编，但报名平台、联系人、学分、禁止事项不许丢。
+- **去噪**：去掉「xxx转发：」前缀、问候语、表情、「麻烦转发宣传」这类句子，只留关键信息。
+- **受众**：原文面向二级学院负责人/老师时，改写成普通同学真正要做的动作（例如「组队并联系学院」），不要照抄面向负责人的原文。
+- **例子**（青春集市·摊主招募）：`due_date` 2026-12-03（交材料）；`fields.event_time`「12月9日–12月11日 12:00–17:30」；`fields.reward`「初筛过 +0.5创新学分；联合评审过 +1分并获校赛资格」；`fields.how_to_apply`「大一大二→爱学记；大三大四→到梦空间（须先过初筛）」；`fields.contacts`「QQ群 306596190（过初筛后再加）」；`fields.warnings`「禁止三无、违禁、过期食品、易燃易爆」；`fields.location`「创客空间门口」。
+
 **去重**：候选记录满足任意一条就跳过。
 
 1. **消息 id**：候选的任一 `message_ids` 已经出现在现有记录里，**包括用户删掉的**。这条最可靠，用户改过标题也不受影响。
@@ -192,7 +202,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 **只新增，不覆盖**（必须遵守）：
 
-- 导入**只创建新记录**。对已有的记录不调用 `updatetodo`、`settodostatus`、`deletetodo`，不改 `title`、`detail`、`due_date`、`due_time`、`status`、`in_calendar`、`tags`。用户打的勾、做的编辑、加的日历，导入一律不碰。
+- 导入**只创建新记录**。对已有的记录不调用 `updatetodo`、`settodostatus`、`deletetodo`，不改 `title`、`detail`、`due_date`、`due_time`、`status`、`in_calendar`、`tags`、`fields`。用户打的勾、做的编辑、加的日历，导入一律不碰。
 - 用户删掉的待办不能再被导入，页面的删除确认框也是这么告诉用户的。做法二选一：删除时只写 `deleted_at`（软删除），或者另外记住已经导入过的消息 id。
 - 过期不需要在导入时处理：存 `status: "open"`，页面会按截止时间显示为已过期。
 - **唯一的例外**：来源消息被撤回时，只给对应记录写 `recalled_at`，其他字段一个都不动。已经打勾或编辑过的记录也只加这个标记。这一步可选。
