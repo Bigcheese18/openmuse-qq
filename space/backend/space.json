@@ -1,0 +1,19 @@
+{
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [
+    {
+      "id": "qqqun-dai-ban-sync-30min",
+      "action": "requestSync",
+      "schedule": "interval@30m"
+    }
+  ],
+  "name": "QQ群待办监听",
+  "platformVersion": 31,
+  "runtime": "typescript",
+  "slug": "qqqun-dai-ban-jian-ting-2",
+  "targets": [
+    "mobile",
+    "desktop",
+    "widget"
+  ]
+}
