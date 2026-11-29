@@ -146,6 +146,7 @@ details.groups.unavailable .g-tools, details.groups.unavailable .g-foot { displa
 .cal-btn svg { width: 14px; height: 14px; flex: none; }
 .cal-btn.added { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
 .cal-btn[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.cal-error { grid-column: 1 / -1; margin: 2px 0 0; color: var(--danger); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .schedule { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
 .schedule span { flex: 1 1 100%; }
 .item.editing { grid-template-columns: 24px auto minmax(0, 1fr); }
@@ -419,6 +420,7 @@ function fromSpace(r) {
     tags: Array.isArray(r.tags) ? r.tags : [],
     badges: Array.isArray(r.badges) ? r.badges.map(b => (Array.isArray(b) ? { text: b[0], tone: b[1] } : b)) : [],
     calendar: Boolean(pick('in_calendar', 'inCalendar', 'calendar')),
+    calendarError: pick('calendar_error', 'calendarError') ?? null,
     group: String(group),
     // For a todo from a group message created_at is when it was sent; for one added by hand it means nothing here.
     sentAt: group ? toIso(src('sentAt', 'sent_at') ?? pick('sent_at', 'sentAt', 'message_time', 'created_at')) : null,
@@ -634,6 +636,7 @@ function todoItem(t) {
         ${t.example ? '<span class="chip example">示例</span>' : ''}
       </div>
       <div class="actions">${calButton(t)}<span class="spacer"></span><button class="link" type="button" data-act="edit">编辑</button><button class="link danger" type="button" data-act="delete">删除</button></div>
+      ${t.calendarError ? `<p class="cal-error">日历没加上：${esc(t.calendarError)}</p>` : ''}
     </div>
     ${dueBlock(t)}
     ${scheduling === t.id ? `<form class="schedule" data-schedule="${t.id}"><span>这条没写截止时间。选个日期再加进日历，这个日期也会记成截止时间：</span>
