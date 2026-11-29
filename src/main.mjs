@@ -6,10 +6,10 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync } f
 import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.mjs';
+import { loadConfig, receiverOptions } from './config.mjs';
 import { bootstrapInput, detectQQRoot, inspectQQ, isQQProcessRunning, probeNative, resolveLinuxWrapper, verifiedVersions } from './qq.mjs';
 import { createNativeChannel } from './ipc.mjs';
-import { createOutbox, dayInZone, writeJson } from './outbox.mjs';
+import { createOutbox, dayInZone, isoInZone, writeJson } from './outbox.mjs';
 import { createWebhook } from './webhook.mjs';
 import { createCollector, todosForRecord } from './collector.mjs';
 import { createTodoFile } from './todos.mjs';
@@ -23,6 +23,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   since: { type: 'string', default: '' },
   hours: { type: 'string', default: '24' },
   limit: { type: 'string', default: '500' },
+  settle: { type: 'string', default: '0' },
   text: { type: 'boolean', default: false },
   all: { type: 'boolean', default: false },
 } });
@@ -47,10 +48,12 @@ function checkQQ(config) {
   return qq;
 }
 
-// What the in-QQ receiver fetches, and for which groups (empty list = all).
-const receiverOptions = config => ({ watch: config.groups, forwards: config.expandForwards, images: config.downloadImages,
-  imageMinBytes: config.imageMinKB * 1024, files: config.downloadFiles, fileMaxBytes: config.fileMaxMB * 1024 * 1024,
-  noticePollMinutes: config.noticePollMinutes });
+// The previous run's last sign of life, in seconds: catching up after login starts there. 0 before the first run.
+function lastAlive(outbox) {
+  const status = outbox.read('status.json', {});
+  const times = [status.updatedAt, status.lastMessageAt].map(value => Date.parse(value)).filter(Number.isFinite);
+  return times.length ? Math.floor(Math.max(...times) / 1000) : 0;
+}
 
 async function start(config) {
   const qq = checkQQ(config);
@@ -60,6 +63,8 @@ async function start(config) {
   if (!qq.targetMatch) log.warn(`QQ ${qq.version} 未经实机验证（已验证：${verifiedVersions.join('、')}），如有异常看 ${join(dataDir, 'qq.log')}`);
 
   const outbox = createOutbox(dataDir, { timeZone: config.timezone, keepDays: config.keepDays });
+  // Read before the new run writes status.json.
+  const backfillFrom = lastAlive(outbox);
   const todos = createTodoFile(join(dataDir, 'todos.json'));
   const collector = createCollector({ config, outbox, todos, webhook: createWebhook(config.webhook), log });
   collector.setState('starting', { pid: process.pid });
@@ -93,6 +98,7 @@ async function start(config) {
     collector.setState('waiting_login');
     log.info(`已挂接 QQ（PID ${pid}），等待登录（首次登录要用 VNC 扫码，见 docs/DEPLOY.md）`);
   });
+  let backfilledBefore = 0;
   channel.events.on('event', event => {
     switch (event.type) {
       case 'group_message':
@@ -104,6 +110,13 @@ async function start(config) {
         log.info(`QQ ${event.self_id} 已登录，开始保存${config.groups.length ? ` ${config.groups.length} 个群` : '所有群'}的消息到 ${join(dataDir, 'messages')}`);
         break;
       case 'sync_state': log.debug(event.syncing ? '正在同步离线消息' : '离线消息同步完成'); break;
+      case 'backfill': {
+        const saved = collector.backfilled - backfilledBefore;
+        backfilledBefore = collector.backfilled;
+        log.info(`补收${event.reason === 'resume' ? '（机器恢复后）' : '（登录后）'}：${isoInZone(event.since * 1000, config.timezone)} 以来，查了 ${event.groups} 个群，`
+          + `QQ 给了 ${event.messages} 条，其中 ${saved} 条之前没有收到，已补上`);
+        break;
+      }
       case 'offline': collector.setState('offline'); finish({ code: 3, reason: `QQ 被踢下线：${event.reason || '未知原因'}` }); break;
       case 'hook_error': log.error(`挂接失败（${event.stage}）：${event.error}`); break;
       case 'event_error': log.warn(`消息处理出错（${event.stage}）：${event.error}`); break;
@@ -123,7 +136,7 @@ async function start(config) {
   driver.stdin.on('error', () => {});
   driver.stdin.write(bootstrapInput({ executable: qq.executable, wrapper: resolveLinuxWrapper(qq), dll: native.dll,
     payload: join(projectDir, 'native', 'session.cjs'), pipe: channel.path, token: channel.token,
-    options: receiverOptions(config) }));
+    options: { ...receiverOptions(config), backfillFrom } }));
   // QQ inherits the launcher's stdio: keep all of it in data/qq.log, show only the bootstrap stages.
   for (const stream of [driver.stdout, driver.stderr]) {
     stream.on('data', chunk => { if (!qqLog.writableEnded) qqLog.write(chunk); });
@@ -179,7 +192,7 @@ function replay(config, days) {
       try { record = JSON.parse(line); } catch { continue; }
       if (record.kind === 'recall') { recalls.push(record); continue; }
       scanned++;
-      for (const todo of todosForRecord(record, config)) if (todos.add(todo)) added++;
+      for (const todo of todosForRecord(record, config)) if (todos.take(todo)?.added) added++;
     }
   }
   // Recalls come after the message they undo, so apply them once everything is in.
@@ -196,12 +209,12 @@ function printNew(config) {
     return n;
   };
   const result = readNew(dataDir, { since: values.since, hours: number(values.hours, 'hours', 1, 24 * 3650),
-    limit: number(values.limit, 'limit', 1, 100000), timeZone: config.timezone });
+    limit: number(values.limit, 'limit', 1, 100000), settle: number(values.settle, 'settle', 0, 24 * 60), timeZone: config.timezone });
   result.lines = withFileText(result.lines, dataDir);
   if (!values.text) { console.log(JSON.stringify({ ...result, dir: dataDir })); return; }
   if (result.lines.length) console.log(renderText(result.lines, { dir: dataDir }));
   if (result.gap) console.log('# 注意：游标指向的文件已过期删除，从现存最早的文件读起，中间可能漏了消息');
-  console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}`);
+  console.log(`# cursor=${result.cursor ?? ''} count=${result.count} more=${result.more}${result.held ? ` held=${result.held}` : ''}`);
 }
 
 const onPath = command => (process.env.PATH ?? '').split(':').some(dir => dir && existsSync(join(dir, command)));
@@ -258,7 +271,8 @@ function watchGroups(config, ids) {
 const usage = `用法: openmuse-qq <命令>
   start          启动 QQ，群消息写到 <数据目录>/messages/YYYY-MM-DD.jsonl（图片、文件在 images/、files/），通知类消息记到 <数据目录>/todos.json
   new [--since 游标] [--text]   读上次之后的所有新消息（含转发、图片、文件及其文字、群公告、撤回）；不给游标就读最近 --hours 小时（默认 24）；
-                 每次最多 --limit 条（默认 500），more=true 时带上新游标再读
+                 每次最多 --limit 条（默认 500），more=true 时带上新游标再读；
+                 --settle 分钟：最近这几分钟的消息，以及同一个人和它们相隔不到这几分钟的连发，留到下次再读（建议 10）
   groups         列出这个号加入的群（群号 | 群名 | 人数 | 在收/不收），用来挑要收的群
   watch [群号…]  设定读取哪些群（列出全部要读的群号；--all 读所有群；不带参数显示当前名单），正在运行时立即生效
   replay [天数]  按关键词规则把已保存的消息重新过一遍，补进 todos.json

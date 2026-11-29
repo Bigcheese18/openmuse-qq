@@ -41,7 +41,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
   const isWatched = groupId => !watched || watched.has(groupId);
   const groups = new Map((outbox.read('groups.json', { groups: [] }).groups ?? []).map(group => [group.id, group]));
   const status = { state: 'starting', qq: '', since: isoInZone(now(), tz), lastMessageAt: null, savedSinceStart: 0, todosSinceStart: 0,
-    watching: watched ? [...watched] : 'all' };
+    backfilledSinceStart: 0, watching: watched ? [...watched] : 'all' };
   let writeTimer = null;
 
   function writeSoon() {
@@ -78,21 +78,17 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
   });
 
   // Writes a line for Muse and records the todos it yields.
-  function save(record, ms) {
-    outbox.append(record, ms);
+  function save(record) {
+    outbox.append(record);
     status.lastMessageAt = record.time;
     batcher?.push(record.group.id, record);
     if (!todos) return;
     for (const todo of todosForRecord(record, config)) {
-      // One person, several messages, one thing (a file plus its description, a notice split in two):
-      // fold into the recent todo from the same sender instead of adding a second one.
-      const target = todos.findMergeTarget({ groupId: todo.group_id, sender: todo.sender, sentAtMs: todo.created_at });
-      if (target) {
-        todos.mergeInto(target, todo);
-        log.info(`待办合并 [${todo.group_name}] ${todo.title.slice(0, 60)} → 已有 ${target.title.slice(0, 40)}`);
-        continue;
-      }
-      if (!todos.add(todo)) continue;
+      // One person, several messages, one thing (a file plus its description, a notice split in two) is folded into
+      // the recent todo from the same sender instead of adding a second one.
+      const result = todos.take(todo);
+      if (result?.merged) log.info(`待办合并 [${todo.group_name}] ${todo.title.slice(0, 60)} → 已有 ${result.merged.title.slice(0, 40)}`);
+      if (!result?.added) continue;
       status.todosSinceStart += 1;
       log.info(`待办 [${todo.group_name}] ${todo.title.slice(0, 60)} | 截止 ${todo.due || '未识别'}`);
     }
@@ -118,7 +114,8 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     const group = groupEntry(groupId);
     group.name = event.group.name || group.name;
     group.messages += 1;
-    group.lastMessageAt = isoInZone(ms, tz);
+    // Caught-up messages arrive late: the last activity is the newest message, not the last one written.
+    if (!group.lastMessageAt || Date.parse(group.lastMessageAt) < ms) group.lastMessageAt = isoInZone(ms, tz);
     writeSoon();
 
     if (!group.watched || (event.from_self && config.ignoreSelf)) return;
@@ -154,7 +151,9 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
       ...media(event, base),
     };
     status.savedSinceStart += 1;
-    save(record, ms);
+    // Caught up from history: QQ had not delivered it, or had, and it was dropped as seen above.
+    if (event.backfill) status.backfilledSinceStart += 1;
+    save(record);
     log.debug(`[${group.name || groupId}] ${record.sender.name}: ${record.text.slice(0, 60)}`);
   }
 
@@ -177,7 +176,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
       ...(event.notice.images ? { imageCount: event.notice.images } : {}),
     };
     const done = images => {
-      save({ ...record, ...(images.length ? { images } : {}) }, ms);
+      save({ ...record, ...(images.length ? { images } : {}) });
       log.info(`群公告 [${group.name || groupId}] ${event.notice.text.slice(0, 60)}`);
     };
     const pics = config.downloadImages && Array.isArray(event.notice.pics) ? event.notice.pics : [];
@@ -201,7 +200,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     outbox.markSeen(`recall:${key}`);
     const ms = (event.time || Math.floor(now() / 1000)) * 1000;
     const record = { kind: 'recall', id: key, time: isoInZone(ms, tz), group: { id: groupId, name: groups.get(groupId)?.name ?? '' } };
-    outbox.append(record, ms);
+    outbox.append(record);
     batcher?.push(groupId, record);
     const marked = todos?.markRecalled(key, new Date(ms).toISOString()) ?? 0;
     if (marked) log.info(`撤回 [${record.group.name || groupId}] ${key}：${marked} 条待办标记为已撤回`);
@@ -228,6 +227,7 @@ export function createCollector({ config: initialConfig, outbox, todos = null, w
     setState,
     reconfigure,
     get pending() { return batcher?.pending ?? 0; },
+    get backfilled() { return status.backfilledSinceStart; },
     async close(finalState = 'stopped') {
       await Promise.allSettled([...tasks]);
       await batcher?.flushAll();

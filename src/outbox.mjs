@@ -1,6 +1,9 @@
 // What Muse reads, all under the data directory:
-//   messages/YYYY-MM-DD.jsonl  one group message per line, appended as it arrives (date in the configured time zone);
-//                              announcements ("kind": "notice") and recalls ("kind": "recall") are lines too
+//   messages/YYYY-MM-DD.jsonl  one group message per line, appended as it arrives, in the file of the day it was
+//                              written (configured time zone): a message caught up after a night offline, or an
+//                              announcement published days ago, goes into today's file, after the reader's cursor.
+//                              Its `time` is still when it was sent. Announcements ("kind": "notice") and recalls
+//                              ("kind": "recall") are lines too
 //   images/YYYY-MM-DD/         photos from watched groups (<group>_<message>_<n>) and announcement pictures, for Muse to look at
 //   files/YYYY-MM-DD/          files posted in watched groups, <group>_<message>_<n>_<original name>; `new` puts the
 //                              text it extracts next to each one as <file>.txt
@@ -63,9 +66,9 @@ export function createOutbox(dir, { timeZone, keepDays, now = () => Date.now() }
 
   return {
     dir,
-    // `ms` decides the file: a message replayed from yesterday lands in yesterday's file.
-    append(record, ms) {
-      appendFileSync(join(messagesDir, `${dayInZone(ms, timeZone)}.jsonl`), JSON.stringify(record) + '\n');
+    // Always today's file: the files are an append-only log, so a cursor never misses a line written late.
+    append(record) {
+      appendFileSync(join(messagesDir, `${dayInZone(now(), timeZone)}.jsonl`), JSON.stringify(record) + '\n');
     },
     // Copies a file QQ downloaded into images/<day>/ and returns its path relative to the data directory.
     copyImage(source, ms, baseName) {

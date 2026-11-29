@@ -86,6 +86,10 @@ test('collector.reconfigure switches the watched groups on the fly', async t => 
 
 test('a new watch list sent over IPC reaches the receiver in QQ; anything else from the host closes the channel', async t => {
   assert.deepEqual(sessionModule.validOptions({ watch: [123456, '654321'], images: false }), { watch: ['123456', '654321'], images: false });
+  // Everything the host sends on a reload (receiverOptions in src/main.mjs) must pass, or the reload would close the channel.
+  const { receiverOptions, validateConfig } = await import('../src/config.mjs');
+  const sent = receiverOptions(validateConfig({ groups: [123456] }, {}));
+  assert.deepEqual(sessionModule.validOptions(sent), { ...sent, watch: ['123456'] });
   for (const bad of [{ watch: ['x'] }, { watch: '1' }, { images: 'yes' }, { exec: 'rm -rf' }, null]) assert.equal(sessionModule.validOptions(bad), null);
 
   const channel = await createNativeChannel();

@@ -184,10 +184,10 @@ function validOptions(value) {
     if (key === 'watch') {
       if (!Array.isArray(item) || item.length > 5000 || !item.every(id => /^[1-9]\d{4,11}$/.test(String(id)))) return null;
       out.watch = item.map(String);
-    } else if (key === 'forwards' || key === 'images') {
+    } else if (key === 'forwards' || key === 'images' || key === 'files' || key === 'backfill') {
       if (typeof item !== 'boolean') return null;
       out[key] = item;
-    } else if (key === 'imageMinBytes' || key === 'noticePollMinutes') {
+    } else if (key === 'imageMinBytes' || key === 'fileMaxBytes' || key === 'noticePollMinutes' || key === 'backfillMinutes') {
       if (!Number.isSafeInteger(item) || item < 0) return null;
       out[key] = item;
     } else return null;

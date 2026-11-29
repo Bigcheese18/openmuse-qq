@@ -14,6 +14,9 @@ export const defaults = {
   // Offline sync replays missed messages when QQ starts; older than this are skipped.
   // 24 hours covers a machine that sleeps on a schedule and catches up when it wakes.
   maxAgeMinutes: 1440,
+  // After login, and after the machine was suspended, fetch each watched group's history for the time it was away
+  // (at most maxAgeMinutes): QQ's own catch-up may give a busy group only its latest messages.
+  backfill: true,
   // messages/*.jsonl, images/<day>/ and files/<day>/ older than this many days are deleted.
   keepDays: 30,
   // Extra work for watched groups only: expand merged forwards; download photos (not stickers, not under imageMinKB),
@@ -67,6 +70,7 @@ export function validateConfig(raw = {}, env = process.env) {
     groupsFile: text(raw.groupsFile ?? defaults.groupsFile, 'groupsFile'),
     ignoreSelf: bool(raw.ignoreSelf ?? defaults.ignoreSelf, 'ignoreSelf'),
     maxAgeMinutes: int(raw.maxAgeMinutes ?? defaults.maxAgeMinutes, 'maxAgeMinutes', 1, 7 * 24 * 60),
+    backfill: bool(raw.backfill ?? defaults.backfill, 'backfill'),
     keepDays: int(raw.keepDays ?? defaults.keepDays, 'keepDays', 1, 3650),
     expandForwards: bool(raw.expandForwards ?? defaults.expandForwards, 'expandForwards'),
     downloadImages: bool(raw.downloadImages ?? defaults.downloadImages, 'downloadImages'),
@@ -95,6 +99,12 @@ export function validateConfig(raw = {}, env = process.env) {
   }
   return config;
 }
+
+// What the in-QQ receiver fetches, and for which groups (empty list = all). Sent at start and on every reload,
+// so every field here must pass validOptions in native/session.cjs.
+export const receiverOptions = config => ({ watch: config.groups, forwards: config.expandForwards, images: config.downloadImages,
+  imageMinBytes: config.imageMinKB * 1024, files: config.downloadFiles, fileMaxBytes: config.fileMaxMB * 1024 * 1024,
+  noticePollMinutes: config.noticePollMinutes, backfill: config.backfill, backfillMinutes: config.maxAgeMinutes });
 
 export function loadConfig(path, env = process.env) {
   let raw = {};

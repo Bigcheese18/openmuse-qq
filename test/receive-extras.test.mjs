@@ -208,3 +208,49 @@ test('startNative hands the options from the bootstrap input to the receiver', a
   await until(() => received.filter(e => e.type === 'group_message').length === 2);
   assert.deepEqual(qq.calls.multi.map(call => call[0]), [OTHER, OTHER], 'only the group named in the options is expanded');
 });
+
+test('after login, the history of each watched group is fetched back to the last sign of life, page by page', async t => {
+  const qq = mockQQ(t);
+  const now = Math.floor(Date.now() / 1000);
+  // 120 messages a minute apart, the newest just now; QQ returns them oldest first.
+  const history = Array.from({ length: 120 }, (_, i) => ({ chatType: 2, msgId: String(5000 + i), msgSeq: String(i), msgTime: String(now - (119 - i) * 60),
+    peerUid: WATCHED, senderUid: 'u_a', senderUin: '20002', sendMemberName: '张三', elements: [T(`第${i}条`)] }));
+  const calls = [];
+  const service = qq.session.getMsgService();
+  service.getAioFirstViewLatestMsgs = async (peer, count) => { calls.push([peer.peerUid, 'latest', count]); return { result: 0, msgList: history.slice(-count) }; };
+  service.getMsgsIncludeSelf = async (peer, anchor, count, older) => {
+    calls.push([peer.peerUid, anchor, count, older]);
+    const at = history.findIndex(item => item.msgId === anchor);
+    return { result: 0, msgList: history.slice(Math.max(0, at - count + 1), at + 1) };
+  };
+  const events = await start(t, qq, { backfillFrom: now - 3600, backfillDelayMs: 1, backfillGapMs: 1, forwards: false });
+  qq.push('msg', 'onNtMsgSyncStart');
+  qq.push('msg', 'onNtMsgSyncEnd');
+  await until(() => events.some(e => e.type === 'backfill'));
+  const caught = events.filter(e => e.type === 'group_message');
+  // The last hour: 61 messages, in order, marked as caught up; nothing older, nothing twice.
+  assert.equal(caught.length, 61);
+  assert.deepEqual([caught[0].text, caught.at(-1).text], ['第59条', '第119条']);
+  assert.ok(caught.every(e => e.backfill === true && e.group.id === WATCHED));
+  assert.deepEqual(calls, [[WATCHED, 'latest', 50], [WATCHED, '5070', 50, true]]);
+  assert.deepEqual(events.find(e => e.type === 'backfill'), { type: 'backfill', reason: 'login', since: now - 3600, groups: 1, messages: 61 });
+});
+
+test('a jump of the clock (the machine was suspended) starts a catch-up; no history API means no catch-up, said once', async t => {
+  const qq = mockQQ(t);
+  const service = qq.session.getMsgService();
+  let fetched = 0;
+  service.getAioFirstViewLatestMsgs = async () => { fetched++; return { result: 0, msgList: [] }; };
+  // Every tick looks like a jump here.
+  const events = await start(t, qq, { clockCheckMs: 5, clockJumpMs: -1, backfillDelayMs: 1, backfillGapMs: 1 });
+  await until(() => events.some(e => e.type === 'backfill'));
+  assert.equal(events.find(e => e.type === 'backfill').reason, 'resume');
+  assert.ok(fetched >= 1);
+
+  const bare = mockQQ(t);
+  const errors = await start(t, bare, { backfillFrom: Math.floor(Date.now() / 1000) - 60, backfillDelayMs: 1, backfillGapMs: 1, watch: [WATCHED, OTHER] });
+  bare.push('msg', 'onNtMsgSyncEnd');
+  await until(() => errors.some(e => e.type === 'backfill'));
+  assert.deepEqual(errors.filter(e => e.type === 'event_error').map(e => e.error), ['当前 QQ 版本不支持获取历史消息']);
+  assert.equal(errors.find(e => e.type === 'backfill').groups, 0);
+});

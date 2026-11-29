@@ -3,8 +3,9 @@
 // Runs inside the QQ process. Turns QQ NT group messages into small plain-text events.
 // Ported from OpenQQ's native/events.cjs and native/extended.cjs (AGPL-3.0-or-later): the UID → QQ-number lookup order,
 // merged-forward fetching (getMultiMsg), rich-media download (downloadRichMedia + onRichMediaDownloadComplete, the
-// download type 2 for files), recall detection, and the announcement fetch (getGroupBulletinList with a qun.qq.com pskey).
-// The network work (forwards, photos, files, announcements) is only done for watched groups. Login tickets and the pskey
+// download type 2 for files), recall detection, the announcement fetch (getGroupBulletinList with a qun.qq.com pskey),
+// and the history fetch (getAioFirstViewLatestMsgs, then getMsgsIncludeSelf from the oldest message) used to catch up
+// after being offline. The network work (forwards, photos, files, announcements, history) is only done for watched groups. Login tickets and the pskey
 // never leave this process.
 
 const fs = require('node:fs');
@@ -19,6 +20,11 @@ const NOTICE_PICS = 9;
 const DEFAULTS = {
   watch: [], images: true, imageMinBytes: 10 * 1024, files: true, fileMaxBytes: 30 * 1024 * 1024, forwards: true, noticePollMinutes: 30,
   noticeFirstDelayMs: 20000, noticeGapMs: 2000, mediaTimeoutMs: 15000, fileTimeoutMs: 120000, lookupTimeoutMs: 5000,
+  // Catching up: after login, history since `backfillFrom` (the previous run's last sign of life, in seconds);
+  // after the machine was suspended (the clock jumped), history since just before the jump. Never further back than
+  // backfillMinutes.
+  backfill: true, backfillMinutes: 1440, backfillFrom: 0, backfillDelayMs: 15000, backfillFallbackMs: 120000, backfillGapMs: 1000,
+  backfillPageSize: 50, backfillPages: 10, clockCheckMs: 60000, clockJumpMs: 180000,
 };
 // Where QQ keeps each kind of media element, and the downloadRichMedia downloadType for it.
 const MEDIA = {
@@ -334,6 +340,92 @@ function createReceiver(session, self, emit, current, options = {}) {
     };
   }
 
+  // Catching up. QQ pushes what it missed when it comes back online, but for a busy group possibly only the latest part:
+  // fetch each watched group's history back to `since` and report it like received messages (`backfill: true`).
+  // The host drops the ones it already has.
+  async function historySince(groupId, since) {
+    const service = session.getMsgService?.();
+    const peer = { chatType: 2, peerUid: groupId, guildId: '' };
+    const latest = typeof service?.getAioFirstViewLatestMsgs === 'function';
+    const older = typeof service?.getMsgsIncludeSelf === 'function';
+    if (!latest && !older) { const error = new Error('当前 QQ 版本不支持获取历史消息'); error.unsupported = true; throw error; }
+    const found = new Map();
+    let anchor = '0';
+    for (let page = 0; page < opts.backfillPages && current(); page++) {
+      if (anchor !== '0' && !older) break;
+      const request = anchor === '0' && latest ? service.getAioFirstViewLatestMsgs(peer, opts.backfillPageSize)
+        : service.getMsgsIncludeSelf(peer, anchor, opts.backfillPageSize, true);
+      const result = outcome(await withTimeout(Promise.resolve(request), 10000, '获取历史消息超时'), '获取历史消息');
+      const list = Array.isArray(result?.msgList) ? result.msgList : [];
+      let oldest = null;
+      for (const item of list) {
+        const id = str(item?.msgId);
+        if (!/^\d+$/.test(id)) continue;
+        const time = Number(item.msgTime) || 0;
+        if (!oldest || time < oldest.time) oldest = { id, time };
+        if (time >= since && !found.has(id)) found.set(id, item);
+      }
+      // Done when the page reaches back past `since`, or QQ has nothing older to give.
+      if (!oldest || oldest.time < since || list.length < opts.backfillPageSize || oldest.id === anchor) break;
+      anchor = oldest.id;
+    }
+    return [...found.values()].sort((a, b) => (Number(a.msgTime) || 0) - (Number(b.msgTime) || 0));
+  }
+  let backfilling = false;
+  let queuedSince = null;
+  let historyUnsupported = false;
+  async function backfill(from, reason) {
+    if (!opts.backfill || historyUnsupported || !current() || !(from > 0)) return;
+    if (backfilling) { queuedSince = Math.min(queuedSince ?? Infinity, from); return; }
+    backfilling = true;
+    const since = Math.max(Math.floor(from), nowSeconds() - opts.backfillMinutes * 60);
+    const targets = watched.size ? [...watched] : [...joined.keys()];
+    let groups = 0;
+    let messages = 0;
+    try {
+      for (const groupId of targets) {
+        if (!current()) return;
+        try {
+          const items = await historySince(groupId, since);
+          groups++;
+          for (const item of items) {
+            if (!current()) return;
+            const input = { ...item, chatType: 2, peerUid: str(item.peerUid) || groupId, peerUin: validUin(item.peerUin) ? str(item.peerUin) : groupId };
+            const event = await message(input, false).catch(error => { report('msg/history', error); return undefined; });
+            if (event && current()) { emit({ ...event, backfill: true }); messages++; }
+          }
+        } catch (error) {
+          report(`group/history ${groupId}`, error);
+          if (error.unsupported) { historyUnsupported = true; break; }
+        }
+        await new Promise(resolve => later(resolve, opts.backfillGapMs));
+      }
+      if (current()) emit({ type: 'backfill', reason, since, groups, messages });
+    } finally {
+      backfilling = false;
+      if (queuedSince !== null && current()) { const next = queuedSince; queuedSince = null; backfill(next, reason); }
+    }
+  }
+  // After login: once QQ has finished its own offline sync (or after a while, if it never says so).
+  let loginBackfillDone = false;
+  const loginBackfill = () => {
+    if (loginBackfillDone) return;
+    loginBackfillDone = true;
+    later(() => backfill(Number(opts.backfillFrom) || 0, 'login'), opts.backfillDelayMs);
+  };
+  later(loginBackfill, opts.backfillFallbackMs);
+  // A suspended machine shows up as a jump of the clock between two ticks.
+  let tick = Date.now();
+  const ticker = setInterval(() => {
+    const now = Date.now();
+    if (now - tick > opts.clockJumpMs) {
+      const from = Math.floor(tick / 1000) - 60;
+      later(() => backfill(from, 'resume'), opts.backfillDelayMs);
+    }
+    tick = now;
+  }, opts.clockCheckMs);
+  ticker.unref?.();
+
   // Announcements are not pushed by QQ: poll the watched groups (all joined groups when watching everything).
   const bulletinWaiters = new Map();
   let pskey = { value: '', at: 0 };
@@ -389,6 +481,7 @@ function createReceiver(session, self, emit, current, options = {}) {
       if (name === 'onNtMsgSyncStart' || name === 'onNtMsgSyncEnd') {
         syncing = name === 'onNtMsgSyncStart';
         emit({ type: 'sync_state', syncing });
+        if (!syncing) loginBackfill();
       } else if ((name === 'onRecvMsg' || name === 'onMsgInfoListUpdate') && Array.isArray(args[0])) {
         // Records are prepared in parallel (an image download must not hold up the rest) but reported in order;
         // one bad record must not hide the rest of the batch.
@@ -424,11 +517,11 @@ function createReceiver(session, self, emit, current, options = {}) {
       }
     }
   }
-  receive.dispose = () => { for (const timer of timers) clearTimeout(timer); timers.clear(); };
+  receive.dispose = () => { clearInterval(ticker); for (const timer of timers) clearTimeout(timer); timers.clear(); };
   // A new watch list takes effect for the next message and the next announcement poll.
   receive.setOptions = next => {
     if (Array.isArray(next.watch)) { watched.clear(); for (const id of next.watch) watched.add(String(id)); }
-    for (const key of ['forwards', 'images', 'imageMinBytes', 'files', 'fileMaxBytes', 'noticePollMinutes']) if (key in next) opts[key] = next[key];
+    for (const key of ['forwards', 'images', 'imageMinBytes', 'files', 'fileMaxBytes', 'noticePollMinutes', 'backfill', 'backfillMinutes']) if (key in next) opts[key] = next[key];
   };
   return receive;
 }

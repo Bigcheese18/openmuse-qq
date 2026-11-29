@@ -128,3 +128,40 @@ test('files come with their text: an excerpt in the text form, the full text nex
   assert.equal(json.dir, dir);
   assert.equal(json.lines[0].files[1].excerpt, '张三 李四');
 });
+
+test('settle holds back the last minutes, and the whole burst of a person who is still sending', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'omq-reader-settle-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'messages'));
+  const now = Date.parse('2026-11-28T10:00:00+08:00');
+  const by = (n, time, sender, extra = {}) => msg(n, `2026-11-28T${time}:00+08:00`, `第${n}条`, { sender: { id: sender, name: sender }, ...extra });
+  const records = [
+    by(1, '09:30', 'a'), // old enough, and the gap to a's next message is over 10 minutes
+    by(2, '09:41', 'a'),
+    by(3, '09:45', 'b'),
+    by(4, '09:49', 'a'), // a's burst 09:41 → 09:49 → 09:55 is still going: held from 09:41
+    { kind: 'notice', id: '123456789:notice:x', time: '2026-11-20T09:00:00+08:00', group, sender: { id: '', name: '群公告' }, text: '旧公告' },
+    by(5, '09:55', 'a'),
+    by(6, '09:56', 'c'),
+  ];
+  writeFileSync(join(dir, 'messages', '2026-11-28.jsonl'), records.map(line).join(''));
+  const all = readNew(dir, { since: '2026-11-28:0', now });
+  assert.equal(all.count, 7);
+  const settled = readNew(dir, { since: '2026-11-28:0', settle: 10, now });
+  assert.deepEqual(settled.lines.map(r => r.id), ['123456789:1']);
+  assert.equal(settled.held, 6);
+  // The cursor stops before the first held line, so the next read starts there.
+  const later = readNew(dir, { since: settled.cursor, settle: 10, now: now + 30 * 60000 });
+  assert.deepEqual(later.lines.map(r => r.id), records.slice(1).map(r => r.id));
+  assert.deepEqual([later.held, later.cursor], [0, all.cursor]);
+  // A person who never pauses is not held back for more than three settle periods.
+  const chatty = Array.from({ length: 11 }, (_, i) => by(10 + i, `09:${String(5 + i * 5).padStart(2, '0')}`, 'd'));
+  writeFileSync(join(dir, 'messages', '2026-11-28.jsonl'), chatty.map(line).join(''));
+  assert.deepEqual(readNew(dir, { since: '2026-11-28:0', settle: 10, now }).lines.map(r => r.time.slice(11, 16)), ['09:05', '09:10', '09:15', '09:20', '09:25']);
+  // The CLI, against the real clock: a message from an hour ago is read, one from just now is held.
+  writeFileSync(join(dir, 'messages', '2026-11-28.jsonl'), [msg(30, new Date(Date.now() - 3600000).toISOString(), '一小时前'),
+    msg(31, new Date().toISOString(), '刚刚')].map(line).join(''));
+  const out = execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'new', '--since', '2026-11-28:0', '--text', '--settle', '10',
+    '--data', dir, '--config', join(dir, 'none.json')], { encoding: 'utf8' });
+  assert.match(out, /一小时前〔123456789:30〕\n# cursor=2026-11-28:\d+ count=1 more=false held=1\n$/);
+});

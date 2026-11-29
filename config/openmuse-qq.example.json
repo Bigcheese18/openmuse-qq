@@ -5,6 +5,7 @@
   "timezone": "Asia/Shanghai",
   "ignoreSelf": true,
   "maxAgeMinutes": 1440,
+  "backfill": true,
   "keepDays": 30,
   "expandForwards": true,
   "downloadImages": true,

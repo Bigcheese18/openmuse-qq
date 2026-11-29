@@ -68,7 +68,7 @@ node src/main.mjs watch 123456789 987654321
 | 命令 | 作用 |
 | --- | --- |
 | `scripts/run.sh` | 启动：虚拟屏幕、可选的 VNC、QQ 和消息采集（即 `node src/main.mjs start` 加上屏幕） |
-| `node src/main.mjs new [--since 游标] [--text]` | 读取上次之后的全部新消息（含转发内容、图片路径、文件及其中的文字、群公告、撤回）和新游标。AI 助手每次同步时调用 |
+| `node src/main.mjs new [--since 游标] [--text] [--settle 10]` | 读取上次之后的全部新消息（含转发内容、图片路径、文件及其中的文字、群公告、撤回）和新游标。`--settle` 把最近几分钟和还在连发的消息留到下次。AI 助手每次同步时调用 |
 | `node src/main.mjs groups` | 列出账号加入的群：群号、群名、人数、是否读取（登录过一次后才有） |
 | `node src/main.mjs watch [群号…] [--all]` | 设定读取哪些群：列出全部要读的群号；`--all` 读取所有群；不带参数时显示当前名单。程序运行中立即生效，不用重启 QQ |
 | `node src/main.mjs replay [天数]` | 用关键词规则重新扫描已保存的消息，补充 `todos.json`（修改关键词后使用） |
@@ -87,6 +87,7 @@ node src/main.mjs watch 123456789 987654321
 | `timezone` | `Asia/Shanghai` | 截止日期和按天分文件都按这个时区计算 |
 | `ignoreSelf` | `true` | 不保存本账号自己发的消息 |
 | `maxAgeMinutes` | `1440` | QQ 启动或机器唤醒后会补收离线消息，早于这个时间的消息跳过 |
+| `backfill` | `true` | 登录后、机器从挂起中恢复后，主动拉取各群在离线期间的历史消息（最多 `maxAgeMinutes`），补上 QQ 没有补推的部分。见 [docs/SPACE.md](docs/SPACE.md#补收) |
 | `keepDays` | `30` | `messages/`、`images/`、`files/` 的保留天数（`todos.json` 不清理） |
 | `expandForwards` | `true` | 展开合并转发（嵌套的展开一层，最多 100 条） |
 | `downloadImages` | `true` | 下载照片（不含表情包），包括合并转发和群公告里的 |
@@ -115,7 +116,7 @@ node src/main.mjs watch 123456789 987654321
 
 - 原生挂接层沿用上游 OpenQQ，没有改动。同一套挂接已经在 Linux QQ 3.2.34-53644 上用真实账号跑通过（运行的是完整的上游 OpenQQ）。
 - 本项目新写的部分（消息转文本、合并转发、图片、群公告、撤回、群列表）已在真实账号上跑通过：2026-11-28 在 InstaBox 机器上，Linux QQ 3.2.34-53644，QQ 号 2123862754，扫码登录后上线，消息实时流入，43 个群在读。首次部署时仍请按 [docs/DEPLOY.md](docs/DEPLOY.md#7-上线检查) 的上线检查逐项确认。
-- 群文件下载、合并转发里的图片、群公告图片是之后加的，还没有在真实账号上跑过，上线检查里有对应的项目。从文件中提取文字的部分用真实的 Word、Excel、PowerPoint（新旧格式）、PDF 和 GBK 编码的文本文件测试过。
+- 群文件下载、合并转发里的图片、群公告图片、主动补收历史消息是之后加的，还没有在真实账号上跑过，上线检查里有对应的项目。从文件中提取文字的部分用真实的 Word、Excel、PowerPoint（新旧格式）、PDF 和 GBK 编码的文本文件测试过。
 - 安装和启动脚本在 Ubuntu 24.04 上实测过，下载 QQ 安装包这一步除外。Docker 镜像还没有完整构建过。
 
 ## 资源占用

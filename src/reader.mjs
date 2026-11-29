@@ -2,6 +2,9 @@
 // each sync, judge them itself, and keep the returned cursor for next time.
 // A cursor is "<day>:<byte offset>" in that day's file. Only complete lines are returned: a line still being
 // written stays for the next read.
+// With `settle` (minutes), the tail that may still be growing is left for the next read: lines sent in the last
+// `settle` minutes, and before them the earlier messages of the same person in the same group that are less than
+// `settle` minutes apart (one person sending several messages about one thing is read in one go).
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { cachedText } from './extract.mjs';
@@ -11,7 +14,31 @@ const EXCERPT = 300;
 
 const CURSOR = /^(\d{4}-\d{2}-\d{2}):(\d+)$/;
 
-export function readNew(dataDir, { since = '', hours = 24, limit = 500, timeZone = 'Asia/Shanghai', now = Date.now() } = {}) {
+// The index of the first line to hold back (lines.length when none).
+export function settlePoint(records, settleMs, now) {
+  if (!(settleMs > 0)) return records.length;
+  const time = record => { const ms = Date.parse(record.time); return Number.isFinite(ms) ? ms : -Infinity; };
+  const who = record => (record.kind ? null : `${record.group?.id}|${record.sender?.id || record.sender?.name}`);
+  let cut = records.findIndex(record => time(record) > now - settleMs);
+  if (cut < 0) return records.length;
+  // A burst is held as a whole, but never reaching back more than three settle periods.
+  for (let moved = true; moved;) {
+    moved = false;
+    const earliest = new Map();
+    for (const record of records.slice(cut)) {
+      const key = who(record);
+      if (key) earliest.set(key, Math.min(earliest.get(key) ?? Infinity, time(record)));
+    }
+    for (let i = cut - 1; i >= 0; i--) {
+      const key = who(records[i]);
+      const t = time(records[i]);
+      if (key && earliest.has(key) && t >= now - 3 * settleMs && earliest.get(key) - t <= settleMs) { cut = i; moved = true; break; }
+    }
+  }
+  return cut;
+}
+
+export function readNew(dataDir, { since = '', hours = 24, limit = 500, settle = 0, timeZone = 'Asia/Shanghai', now = Date.now() } = {}) {
   const dir = join(dataDir, 'messages');
   const days = existsSync(dir) ? readdirSync(dir).map(name => name.match(/^(\d{4}-\d{2}-\d{2})\.jsonl$/)?.[1]).filter(Boolean).sort() : [];
   let startDay;
@@ -31,6 +58,7 @@ export function readNew(dataDir, { since = '', hours = 24, limit = 500, timeZone
   }
 
   const lines = [];
+  const starts = [];
   let cursor = since || null;
   let more = false;
   for (const day of days.filter(name => name >= startDay)) {
@@ -40,6 +68,7 @@ export function readNew(dataDir, { since = '', hours = 24, limit = 500, timeZone
       const end = bytes.indexOf(0x0a, position);
       if (end === -1) break;
       if (lines.length >= limit) { more = true; break; }
+      const start = position;
       const text = bytes.subarray(position, end).toString('utf8');
       position = end + 1;
       if (!text.trim()) continue;
@@ -47,11 +76,16 @@ export function readNew(dataDir, { since = '', hours = 24, limit = 500, timeZone
       try { record = JSON.parse(text); } catch { continue; }
       if (minTime !== null && !(Date.parse(record.time) >= minTime)) continue;
       lines.push(record);
+      starts.push(`${day}:${start}`);
     }
     cursor = `${day}:${position}`;
     if (more) break;
   }
-  return { cursor, more, ...(gap ? { gap: true } : {}), count: lines.length, lines };
+  // Holding back only makes sense at the real end of the log, not where `limit` cut a backlog.
+  const cut = more ? lines.length : settlePoint(lines, settle * 60000, now);
+  const held = lines.length - cut;
+  if (held) { cursor = starts[cut]; lines.length = cut; }
+  return { cursor, more, ...(gap ? { gap: true } : {}), ...(settle ? { held } : {}), count: lines.length, lines };
 }
 
 // Adds what each saved file says (message files and files inside forwards): `textFile` (the extracted text, relative to

@@ -17,7 +17,7 @@ openmuse-qq 把读取名单里的群消息写进数据目录（脚本方式是�
 ## 读取全部新消息
 
 ```bash
-node src/main.mjs new --since 上次的游标 --text
+node src/main.mjs new --since 上次的游标 --text --settle 10
 ```
 
 每条消息一行，转发内容、图片和文件缩进在下面，最后一行是新的游标（例子里的数据目录是 `/srv/openmuse-qq/data`）：
@@ -40,6 +40,8 @@ node src/main.mjs new --since 上次的游标 --text
 
 - **游标**：把 `cursor=` 后面的值保存在后端，下次用 `--since` 带上。第一次没有游标时不带 `--since`，读取最近 24 小时（用 `--hours` 修改）。只返回已经完整写入的行，不会读到半条，也不会漏读。
 - **分批**：一次最多 500 条（用 `--limit` 修改）。`more=true` 表示还有，用新游标继续读。
+- **`--settle 分钟`（建议 10）**：最近这几分钟的消息，以及同一个人和它们相隔不到这几分钟的连发，留到下次再读，游标停在它们前面；最后一行多出 `held=条数`。一个人连发的几条因此会在同一次读到，不会被同步拆开。不加时读到最后一条。
+- **补收的消息**：机器挂起或 QQ 掉线期间的消息，QQ 恢复后补推，程序也会主动拉取各群的历史补上（见下文「补收」）。补收的消息写在补收当天的文件里、游标后面，所以下次读取一定能读到；它的时间是原来的发送时间，可能比前面的行早。
 - **游标过期**：游标指向的文件超过 `keepDays`（默认 30 天）被删除时，会提示「中间可能漏了消息」，并从现存最早的文件读起。
 - **程序读取**：去掉 `--text` 时输出 JSON：`{ "cursor", "more", "count", "lines": [...], "dir" }`。`lines` 里每一项是一条完整记录，格式见下文，其中的路径相对于数据目录 `dir`；每个已下载的文件多出 `textFile`（提取出的全文，相对路径）、`chars`（字数）、`excerpt`（前 300 字），没有文字时是 `textError`（原因）。
 - **〔…〕里是消息 id**：建待办时一起保存，用于去重和处理撤回。
@@ -63,7 +65,7 @@ node src/main.mjs new --since 上次的游标 --text
 
 ### `messages/YYYY-MM-DD.jsonl`
 
-每天一个文件（按 `timezone` 的本地日期），每行一条记录，收到就追加。超过 `keepDays` 天的文件，连同 `images/`、`files/` 下同一天的目录会被删除。
+每天一个文件（按 `timezone` 的本地日期，是**写入**的日期），每行一条记录，收到就追加。补收的旧消息、第一次拉到的旧公告也写进当天的文件，`time` 仍然是原来的时间。超过 `keepDays` 天的文件，连同 `images/`、`files/` 下同一天的目录会被删除。
 
 普通消息：
 
@@ -97,7 +99,7 @@ node src/main.mjs new --since 上次的游标 --text
 
 ### `todos.json`
 
-按关键词规则挑出的通知，一个只追加的数组，每条消息最多一条（由 [`src/todo-rules.mjs`](../src/todo-rules.mjs) 的 `todoFrom` 生成）：
+按关键词规则挑出的通知，每条消息最多一条（由 [`src/todo-rules.mjs`](../src/todo-rules.mjs) 的 `todoFrom` 生成）。同一个人在 10 分钟内连发的几条合成一条：
 
 ```json
 {
@@ -119,8 +121,9 @@ node src/main.mjs new --since 上次的游标 --text
 - `due_label`：消息里描述截止时间的原话。
 - `group_name`：读取名单里写了名字就用它，否则用 QQ 的群名。
 - `created_at`：消息发送时间（UTC）。转发里的通知用原消息的发送时间，所以「明天」按老师最初发通知的那天计算。
-- `recalled_at`（可能没有）：原消息被撤回的时间。
-- 除了补 `recalled_at`，文件只追加。打勾、编辑、删除都在后端进行，不回写这个文件。
+- `merged_ids`（可能没有）：合并进这条的后续消息的 id。这些消息不会再单独成为一条待办，它们被撤回时这条也会带上 `recalled_at`。
+- `recalled_at`（可能没有）：原消息（或合并进来的某条消息）被撤回的时间。
+- 新的记录追加在末尾。已有的记录只会多出 `recalled_at`，或者被后续的连发补上 `merged_ids`、标题（原来只是 `[文件:…]` 时）和截止日期（原来没有时）。打勾、编辑、删除都在后端进行，不回写这个文件。按 `message_id` 导入过的记录，后来补上的内容不会再导入；需要时用 `new` 读取消息。
 
 ### `groups.json`
 
@@ -133,10 +136,22 @@ node src/main.mjs new --since 上次的游标 --text
 ### `status.json`
 
 ```json
-{ "state": "online", "qq": "10001", "pid": 4242, "since": "…", "lastMessageAt": "…", "savedSinceStart": 211, "todosSinceStart": 3, "watching": ["123456789"], "updatedAt": "…" }
+{ "state": "online", "qq": "10001", "pid": 4242, "since": "…", "lastMessageAt": "…", "savedSinceStart": 211, "todosSinceStart": 3, "backfilledSinceStart": 12, "watching": ["123456789"], "updatedAt": "…" }
 ```
 
+`backfilledSinceStart`：本次启动以来，靠主动拉取历史补上的消息条数（QQ 自己没有补推的）。
+
 `state` 依次为 `starting`（启动中）→ `waiting_login`（QQ 已启动，等待扫码或点击登录）→ `online`。停止后为 `stopped`、`offline`（被踢下线，需要人重新登录）或 `failed`。`watching` 为 `"all"` 时表示读取所有群。
+
+## 补收
+
+机器挂起、关机或 QQ 掉线期间的消息，QQ 恢复后会补推一部分；很热闹的群可能只补最近的一段。所以程序还会主动拉取历史（`backfill`，默认开启）：
+
+- **登录后**：等 QQ 自己的离线同步结束，从上一次运行最后活动的时间（`status.json` 的 `updatedAt`）起，逐个拉取读取名单里每个群的历史消息。
+- **机器从挂起中恢复后**：发现时钟跳了 3 分钟以上，就从跳之前起再拉一次。
+- 最多往回拉 `maxAgeMinutes`（默认 24 小时），每个群最多 500 条。已经保存过的消息不会重复保存。
+- 日志里有一行 `补收（登录后）：… 查了 N 个群，QQ 给了 X 条，其中 Y 条之前没有收到，已补上`；Y 一直是 0 说明 QQ 自己的补推已经够用。
+- QQ 版本不支持拉取历史时，日志提示一次 `当前 QQ 版本不支持获取历史消息`，之后不再尝试。
 
 ## Webhook（可选）
 

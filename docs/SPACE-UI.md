@@ -46,6 +46,16 @@
 
 **时区（硬规则）**：用户时区是中国北京时间（Asia/Shanghai，UTC+8）。建全天事件时，`start_time` 必须用截止日当天的 **UTC 零点**（例如截止 2026-12-02 → `2026-12-02T00:00:00Z`），绝不能用本地午夜换算——本地午夜 12月2日 00:00+08:00 是 12月1日 16:00 UTC，事件会落到前一天。真实教训：2026-11-29「消防法户外宣传活动」截止 12月2日，建日历时用了本地午夜换算，结果事件落在了 12月1日，与待办日期对不上，事后手动挪回 12月2日才修好。
 
+日历事件的其余规则：
+
+- **日期从 `due_date` 字符串取**（`"2026-12-02"` → 年、月、日），不要从任何时间戳换算，这样就不会差一天。
+- **全天事件的结束**：需要填结束时间时，用**第二天**的 UTC 零点（截止 2026-12-02 → `2026-12-03T00:00:00Z`），或者时长填一天。不要填和开始相同的时间，也不要填当天 23:59。
+- **定时事件**：`due_time` 是北京时间，换成 UTC 要减 8 小时（`2026-12-07` `18:00` → `2026-12-07T10:00:00Z`）；`24:00` 按 `23:59` 处理。时长随意（例如 30 分钟），不设提前提醒。
+- **改了日期**：`updatetodo` 带着 `due_date` / `due_time` 来、而这条待办 `in_calendar` 为 `true` 时，用存下的事件 id 把事件挪到新时间（或者删掉旧的、按新时间重建，再存新 id）。待办和日历必须始终是同一天。
+- **删除待办**：已经在日历里的待办被删除（`deletetodo`）时，用存下的事件 id 把事件一起删掉。页面的 5 秒撤销在 `deletetodo` 发出之前，所以收到 `deletetodo` 时用户已经确认删除。
+- **打勾不动日历**：`settodostatus` 只改状态，事件保留。
+- **事件已经不在了**（用户在手机日历里删了）：移出、挪动、删除时找不到事件，当作已经完成，不要报错；挪动时按新时间重建。
+
 `importlistenertodos`、`seedtodos`、`summarizeexistingtodos`、`repairSyncDuplicates` 是 Muse 空间里的其他接口，页面不调用；其中 `importlistenertodos` 用在同步流程里（第 4 节）。
 
 ### 同步 agent 用的接口（页面不调用）
@@ -145,11 +155,17 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 ```
 定时（例如每 30 分钟）或页面上点「刷新」→ requestsync
-  → 后端在部署机器上执行 node src/main.mjs new --since <上次的游标>（游标保存在后端）
+  → 后端在部署机器上执行 node src/main.mjs new --since <上次的游标> --text --settle 10（游标保存在后端）
   → AI 逐条判断是不是待办或活动（图片打开看，文件看提取出的内容），总结成 title、detail、tags 和截止时间
   → 去重后只新增（Muse 空间里由 importlistenertodos 完成）
   → 保存新游标；更新 getsyncstatus 的 lastSyncAt、added、error；写一条运行记录
 ```
+
+**建议的命令**：`node src/main.mjs new --since <游标> --text --settle 10`。`--settle 10` 把最近 10 分钟的消息，以及同一个人和它们相隔不到 10 分钟的连发，留到下一次同步再读，游标停在它们前面。这样一个人连发的几条（一个文件加一句说明、拆成两段的通知）会在同一次同步里读到，合成一条待办，不会因为同步正好落在中间被拆成两条。代价是新消息最多晚一个同步周期出现。一个人连续不停地发超过 30 分钟时，最早的部分会先被读走（最多往回留 3 个 settle 周期）。
+
+**合并连发**：同一个人连发的几条合成一条待办时，这几条消息的 id **全部**放进 `message_ids`，不只第一条。去重（下面第 1 条）和撤回都靠它。
+
+**撤回**：`new` 读到「撤回了〔id〕」（`"kind": "recall"`）时，找 `message_ids` 里有这个 id，或者有以 `id#` 开头的项（合并转发里的某一条）的记录，只给它写 `recalled_at`。规则见下面「只新增，不覆盖」的最后一条。
 
 **去重**：候选记录满足任意一条就跳过。
 
@@ -210,9 +226,10 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 1. 把 `space/index.html` 放进空间的前端，让 `call()` 调用空间的 7 个现有接口。
 2. 确认 `updatetodo` 接受 `in_calendar`，以及成对出现的 `due_date` / `due_time`；只修改传来的字段；返回整条记录。
-3. 确认 `in_calendar` 变化时日历会随之更新（立即写入，或由 Muse 在下次同步时写入）。
+3. 确认 `in_calendar` 变化时日历会随之更新（立即写入，或由 Muse 在下次同步时写入）；改日期时事件跟着挪，删除待办时事件一起删（第 2 节日历规则）。
 4. 确认用户删除的待办不会被再次导入（第 4 节）。
-5. 可选：实现 `listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`，页面上对应的部分会自动出现。
+5. 同步用 `new --settle 10`；合并连发时 `message_ids` 存全部消息的 id；读到撤回时写 `recalled_at`（第 4 节）。
+6. 可选：实现 `listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`，页面上对应的部分会自动出现。
 
 ## 7. 部署到 Muse 空间
 
@@ -220,7 +237,7 @@ Muse 空间已确认的字段：`due_date`、`due_time`、`due_text`、`in_calen
 
 1. 把 `space/index.html` 放进空间的前端。做法是告诉你的 Muse：把仓库里的这个文件换到空间里，让页面里的 `call()` 调用空间的服务端函数，而不是发 HTTP 请求。
 2. 空间后端实现第 2 节的 7 个基本接口（`listtodos`、`getsyncstatus`、`requestsync`、`addtodo`、`updatetodo`、`settodostatus`、`deletetodo`）。Muse 空间通常已经有这些接口；没有时按第 2 节补上。`updatetodo` 必须接受 `in_calendar` 和成对出现的 `due_date` / `due_time`，只改传来的字段，返回整条记录。
-3. 同步流程（第 4 节）由 Muse 的定时任务驱动：每 30 分钟跑一次。`requestsync` 发起后，Muse 的 agent 在部署机器上执行 `node src/main.mjs new --since <游标>`，AI 逐条判断后由 `importlistenertodos` 只新增导入。游标保存在后端。
+3. 同步流程（第 4 节）由 Muse 的定时任务驱动：每 30 分钟跑一次。`requestsync` 发起后，Muse 的 agent 在部署机器上执行 `node src/main.mjs new --since <游标> --text --settle 10`，AI 逐条判断后由 `importlistenertodos` 只新增导入。游标保存在后端。
 4. 4 个可选接口（`listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`）按需实现。注意：**空间后端连不上部署机器**，不能直接读 `data/` 或执行 `watch`，要用 agent 中转：
    - `getlistenerstatus` / `listgroups`：读同步时缓存的数据。新增一个 `updatelistenerstate` 动作供同步时写入部署机器上 `data/status.json` 和 `data/groups.json` 的内容（`host` 显示部署机器的名字，如 `ev`）。缓存每 30 分钟随同步更新。
    - `savegroups`：收到新名单后先保存为待应用，并触发一次 agent 同步任务，由 agent 在部署机器上执行 `node src/main.mjs watch …` 应用，应用完更新缓存。不是立刻生效，一般几分钟内完成。

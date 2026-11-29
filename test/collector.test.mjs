@@ -61,17 +61,20 @@ test('batcher: flushes on idle, on max wait, on size, and keeps per-group order'
   } finally { mock.timers.reset(); }
 });
 
-test('outbox: local time with offset, one file per local day, pruning, seen ids survive a restart', t => {
+test('outbox: local time with offset, one file per local day of writing, pruning, seen ids survive a restart', t => {
   const dir = tempDir(t);
   assert.equal(isoInZone(NOW, 'Asia/Shanghai'), '2026-11-28T00:30:00+08:00');
   assert.equal(isoInZone(NOW, 'UTC'), '2026-11-27T16:30:00+00:00');
   assert.equal(isoInZone(Date.parse('2026-07-01T12:00:00Z'), 'America/New_York'), '2026-07-01T08:00:00-04:00');
   assert.equal(dayInZone(NOW, 'Asia/Shanghai'), '2026-11-28');
-  const outbox = createOutbox(dir, { timeZone: 'Asia/Shanghai', keepDays: 30, now: () => NOW });
-  outbox.append({ id: 'a' }, NOW);
-  outbox.append({ id: 'b' }, NOW - 3600 * 1000); // 23:30 on 11-27 local
-  assert.deepEqual(lines(join(dir, 'messages', '2026-11-28.jsonl')), [{ id: 'a' }]);
-  assert.deepEqual(lines(join(dir, 'messages', '2026-11-27.jsonl')), [{ id: 'b' }]);
+  let clock = NOW - 3600 * 1000; // 23:30 on 11-27 local
+  const outbox = createOutbox(dir, { timeZone: 'Asia/Shanghai', keepDays: 30, now: () => clock });
+  outbox.append({ id: 'a' });
+  clock = NOW;
+  // Written after midnight, so in the 11-28 file, even though it was sent the day before.
+  outbox.append({ id: 'b', time: '2026-11-27T23:50:00+08:00' });
+  assert.deepEqual(lines(join(dir, 'messages', '2026-11-27.jsonl')), [{ id: 'a' }]);
+  assert.deepEqual(lines(join(dir, 'messages', '2026-11-28.jsonl')), [{ id: 'b', time: '2026-11-27T23:50:00+08:00' }]);
   writeFileSync(join(dir, 'messages', '2026-10-28.jsonl'), '{}\n');
   writeFileSync(join(dir, 'messages', '2026-10-29.jsonl'), '{}\n');
   writeFileSync(join(dir, 'messages', 'notes.txt'), 'keep me');
@@ -212,10 +215,11 @@ test('CLI: groups lists the joined groups, replay rebuilds todos from saved mess
   assert.equal(run('groups'), '123456 | 模电群 | 120人 | 在收\nTOTAL 1\n');
   mkdirSync(join(dir, 'messages'), { recursive: true });
   const today = dayInZone(Date.now(), 'Asia/Shanghai');
-  const record = (id, text) => JSON.stringify({ id, time: `${today}T09:00:00+08:00`, group: { id: '123456', name: '模电群' },
-    sender: { id: '1', name: '张三' }, text, atMe: false, atAll: false });
+  const record = (id, text, sender = '张三') => JSON.stringify({ id, time: `${today}T09:00:00+08:00`, group: { id: '123456', name: '模电群' },
+    sender: { id: '1', name: sender }, text, atMe: false, atAll: false });
   writeFileSync(join(dir, 'messages', `${today}.jsonl`), [record('123456:1', '下周交实验报告'), record('123456:2', '好的'), 'not json'].join('\n') + '\n');
-  writeFileSync(join(dir, 'messages', '2020-01-01.jsonl'), record('123456:0', '明天交作业') + '\n');
+  // Another sender: from the same person at the same time it would be merged into the other todo.
+  writeFileSync(join(dir, 'messages', '2020-01-01.jsonl'), record('123456:0', '明天交作业', '李四') + '\n');
   assert.match(run('replay', '1'), /scanned 2 group messages in 1 files, added 1 todos, total 1/);
   assert.match(run('replay'), /scanned 3 group messages in 2 files, added 1 todos, total 2/);
   assert.match(run('replay'), /added 0 todos, total 2/);
@@ -248,10 +252,11 @@ test('forwards, images, announcements and recalls end up in the files Muse reads
   collector.handle({ type: 'group_recall', group: { id: '123456' }, msg: { id: forward.msg.id }, time: sec });
   await collector.close();
 
-  const saved = lines(join(dir, 'messages', '2026-11-28.jsonl'));
-  assert.deepEqual(saved.map(r => r.kind ?? 'message'), ['message', 'message', 'recall']);
-  // The announcement was published at 23:30 the day before, so it is in that day's file.
-  const [notice] = lines(join(dir, 'messages', '2026-11-27.jsonl'));
+  // The announcement was published at 23:30 the day before but written today: it is in today's file, where a reader's
+  // cursor will reach it.
+  const [first, second, notice, recall] = lines(join(dir, 'messages', '2026-11-28.jsonl'));
+  const saved = [first, second, recall];
+  assert.deepEqual([first, second, notice, recall].map(r => r.kind ?? 'message'), ['message', 'message', 'notice', 'recall']);
   assert.deepEqual(saved[0].forwarded, [
     { sender: '辅导员', time: '2026-11-27T20:00:00+08:00', text: '明天交实验报告' },
     { sender: '班长', time: null, text: '收到' },
@@ -348,4 +353,47 @@ test('announcement picture download: the first address that answers with an imag
   await assert.rejects(downloadPicture(['https://a/0', 'https://a/1'], { fetchImpl }), /不是图片/);
   const big = async () => new Response(Buffer.alloc(10), { headers: { 'content-type': 'image/jpeg' } });
   await assert.rejects(downloadPicture(['https://a/3'], { fetchImpl: big, maxBytes: 5 }), /太大/);
+});
+
+test('caught-up messages are counted once; a late old message does not move a group\'s last activity back', async t => {
+  const dir = tempDir(t);
+  const config = validateConfig({ groups: [123456] }, {});
+  const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
+  const collector = createCollector({ config, outbox, log: quiet, now: () => NOW });
+  const live = message('刚发的');
+  const old = message('两小时前的', { backfill: true, msg: { id: String(++seq), seq: '1', time: Math.floor(NOW / 1000) - 7200 } });
+  collector.handle(live);
+  collector.handle(old);
+  collector.handle({ ...live, backfill: true });
+  assert.equal(collector.backfilled, 1);
+  await collector.close();
+  assert.equal(JSON.parse(readFileSync(join(dir, 'status.json'), 'utf8')).backfilledSinceStart, 1);
+  assert.equal(JSON.parse(readFileSync(join(dir, 'groups.json'), 'utf8')).groups[0].lastMessageAt, isoInZone(live.msg.time * 1000, config.timezone));
+  assert.deepEqual(lines(join(dir, 'messages', '2026-11-28.jsonl')).map(r => r.text), ['刚发的', '两小时前的']);
+});
+
+test('a burst from one person becomes one todo that knows all its messages; recalling any of them marks it; replay agrees', async t => {
+  const dir = tempDir(t);
+  const config = validateConfig({ groups: [123456] }, {});
+  const outbox = createOutbox(dir, { timeZone: config.timezone, keepDays: 30, now: () => NOW });
+  const todos = createTodoFile(join(dir, 'todos.json'));
+  const collector = createCollector({ config, outbox, todos, log: quiet, now: () => NOW });
+  const sec = Math.floor(NOW / 1000);
+  const first = message('请大家完成实验报告作业', { msg: { id: String(++seq), seq: '1', time: sec - 300 } });
+  const second = message('截止12月7日，提交到学委邮箱', { msg: { id: String(++seq), seq: '2', time: sec - 240 } });
+  collector.handle(first);
+  collector.handle(second);
+  collector.handle(second); // delivered twice
+  collector.handle({ type: 'group_recall', group: { id: '123456' }, msg: { id: second.msg.id }, time: sec });
+  await collector.close();
+  const written = JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'));
+  assert.deepEqual(written.map(todo => [todo.message_id, todo.merged_ids, todo.due, Boolean(todo.recalled_at)]),
+    [[`123456:${first.msg.id}`, [`123456:${second.msg.id}`], '2026-12-07', true]]);
+
+  rmSync(join(dir, 'todos.json'));
+  execFileSync(process.execPath, [resolve(import.meta.dirname, '../src/main.mjs'), 'replay', '--data', dir, '--config', join(dir, 'none.json')],
+    { env: { ...process.env, OPENMUSE_GROUPS_FILE: '' } });
+  const replayed = JSON.parse(readFileSync(join(dir, 'todos.json'), 'utf8'));
+  assert.deepEqual(replayed.map(todo => [todo.message_id, todo.merged_ids, todo.due, Boolean(todo.recalled_at)]),
+    written.map(todo => [todo.message_id, todo.merged_ids, todo.due, Boolean(todo.recalled_at)]));
 });
