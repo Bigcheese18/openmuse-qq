@@ -233,7 +233,8 @@ test('after login, the history of each watched group is fetched back to the last
   assert.deepEqual([caught[0].text, caught.at(-1).text], ['第59条', '第119条']);
   assert.ok(caught.every(e => e.backfill === true && e.group.id === WATCHED));
   assert.deepEqual(calls, [[WATCHED, 'latest', 50], [WATCHED, '5070', 50, true]]);
-  assert.deepEqual(events.find(e => e.type === 'backfill'), { type: 'backfill', reason: 'login', since: now - 3600, groups: 1, messages: 61 });
+  assert.deepEqual(events.find(e => e.type === 'backfill'), { type: 'backfill', reason: 'login', since: now - 3600, mode: 'list', groups: 1, failed: 0,
+    returned: 100, messages: 61 });
 });
 
 test('a jump of the clock (the machine was suspended) starts a catch-up; no history API means no catch-up, said once', async t => {
@@ -252,5 +253,45 @@ test('a jump of the clock (the machine was suspended) starts a catch-up; no hist
   bare.push('msg', 'onNtMsgSyncEnd');
   await until(() => errors.some(e => e.type === 'backfill'));
   assert.deepEqual(errors.filter(e => e.type === 'event_error').map(e => e.error), ['当前 QQ 版本不支持获取历史消息']);
-  assert.equal(errors.find(e => e.type === 'backfill').groups, 0);
+  assert.deepEqual([errors.find(e => e.type === 'backfill').groups, errors.find(e => e.type === 'backfill').failed], [2, 2]);
+});
+
+test('a refused history request falls back to the other method, then is retried once; what is still refused is reported with both answers', async t => {
+  const qq = mockQQ(t);
+  const now = Math.floor(Date.now() / 1000);
+  const service = qq.session.getMsgService();
+  const asked = [];
+  // 111111: refuses the first method only. 222222: refuses both the first time, answers on the retry. 333333: always refuses.
+  let round = 0;
+  service.getAioFirstViewLatestMsgs = async peer => { asked.push(['latest', peer.peerUid]); return { result: -2, errMsg: '' }; };
+  service.getMsgsIncludeSelf = async (peer, anchor) => {
+    asked.push(['self', peer.peerUid, anchor]);
+    if (peer.peerUid === '333333' || (peer.peerUid === '222222' && round++ === 0)) return { result: -2 };
+    return { result: 0, msgList: [{ chatType: 2, msgId: `9${peer.peerUid}`, msgTime: String(now - 10), peerUid: peer.peerUid, senderUin: '20002', sendMemberName: '张三', elements: [T(`来自${peer.peerUid}`)] }] };
+  };
+  const events = await start(t, qq, { watch: ['111111', '222222', '333333'], backfillFrom: now - 600, backfillDelayMs: 1, backfillGapMs: 1, backfillRetryMs: 5 });
+  qq.push('msg', 'onNtMsgSyncEnd');
+  await until(() => events.some(e => e.type === 'backfill'));
+  assert.deepEqual(events.filter(e => e.type === 'group_message').map(e => e.text), ['来自111111', '来自222222']);
+  assert.deepEqual(events.filter(e => e.type === 'event_error').map(e => [e.stage, e.error]),
+    [['group/history 333333', 'QQ 拒绝获取历史消息（getAioFirstViewLatestMsgs -2，getMsgsIncludeSelf -2）']]);
+  const summary = events.find(e => e.type === 'backfill');
+  assert.deepEqual([summary.groups, summary.failed, summary.returned, summary.messages], [3, 1, 2, 2]);
+  assert.equal(asked.filter(([, group]) => group === '333333').length, 4, 'both methods, twice');
+});
+
+test('reading every group: catching up waits for the group list to stop growing', async t => {
+  const qq = mockQQ(t);
+  const service = qq.session.getMsgService();
+  const asked = [];
+  service.getAioFirstViewLatestMsgs = async peer => { asked.push(peer.peerUid); return { result: 0, msgList: [] }; };
+  const events = await start(t, qq, { watch: [], backfillFrom: Math.floor(Date.now() / 1000) - 60, backfillDelayMs: 1, backfillGapMs: 1,
+    groupListSettleMs: 20, groupListWaitMs: 1000 });
+  qq.push('group', 'onGroupListUpdate', 1, [{ groupCode: '111111', groupName: 'a' }]);
+  qq.push('msg', 'onNtMsgSyncEnd');
+  // The rest of the list comes a little later.
+  setTimeout(() => qq.push('group', 'onGroupListUpdate', 1, [{ groupCode: '222222', groupName: 'b' }, { groupCode: '333333', groupName: 'c' }]), 10);
+  await until(() => events.some(e => e.type === 'backfill'));
+  assert.deepEqual(asked.sort(), ['111111', '222222', '333333']);
+  assert.equal(events.find(e => e.type === 'backfill').mode, 'all');
 });

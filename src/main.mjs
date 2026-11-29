@@ -113,8 +113,11 @@ async function start(config) {
       case 'backfill': {
         const saved = collector.backfilled - backfilledBefore;
         backfilledBefore = collector.backfilled;
-        log.info(`补收${event.reason === 'resume' ? '（机器恢复后）' : '（登录后）'}：${isoInZone(event.since * 1000, config.timezone)} 以来，查了 ${event.groups} 个群，`
-          + `QQ 给了 ${event.messages} 条，其中 ${saved} 条之前没有收到，已补上`);
+        // Every number a reader needs to tell "nothing was missed" from "nothing could be fetched".
+        log.info(`补收${event.reason === 'resume' ? '（机器恢复后）' : '（登录后）'}：${isoInZone(event.since * 1000, config.timezone)} 以来，`
+          + `${event.mode === 'all' ? `读取所有群，共 ${event.groups} 个` : `读取名单 ${event.groups} 个群`}，`
+          + `${event.failed ? `${event.failed} 个拉取失败（见上面的 group/history），` : '全部拉取成功，'}`
+          + `QQ 返回 ${event.returned} 条历史，其中 ${event.messages} 条在这段时间内，${saved} 条之前没有收到、已补上`);
         break;
       }
       case 'offline': collector.setState('offline'); finish({ code: 3, reason: `QQ 被踢下线：${event.reason || '未知原因'}` }); break;

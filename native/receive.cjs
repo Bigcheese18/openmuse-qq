@@ -24,7 +24,9 @@ const DEFAULTS = {
   // after the machine was suspended (the clock jumped), history since just before the jump. Never further back than
   // backfillMinutes.
   backfill: true, backfillMinutes: 1440, backfillFrom: 0, backfillDelayMs: 15000, backfillFallbackMs: 120000, backfillGapMs: 1000,
-  backfillPageSize: 50, backfillPages: 10, clockCheckMs: 60000, clockJumpMs: 180000,
+  backfillPageSize: 50, backfillPages: 10, backfillRetryMs: 30000, clockCheckMs: 60000, clockJumpMs: 180000,
+  // Reading every group: wait until QQ's group list stops growing (it can come in parts) before catching up.
+  groupListSettleMs: 5000, groupListWaitMs: 30000,
 };
 // Where QQ keeps each kind of media element, and the downloadRichMedia downloadType for it.
 const MEDIA = {
@@ -93,10 +95,16 @@ async function existingFile(filePath) {
   } catch { return undefined; }
 }
 
-function outcome(result, what) {
-  if (result === undefined || result === null || typeof result !== 'object') return result;
+// The error in a QQ service result, or '' when it succeeded.
+function failureOf(result) {
+  if (result === undefined || result === null || typeof result !== 'object') return '';
   const code = typeof result.errCode === 'number' ? result.errCode : typeof result.result === 'number' ? result.result : typeof result.retCode === 'number' ? result.retCode : 0;
-  if (code !== 0) throw new Error(`QQ 拒绝${what}：${result.errMsg || result.retMsg || code}`);
+  return code !== 0 ? String(result.errMsg || result.retMsg || code) : '';
+}
+
+function outcome(result, what) {
+  const failure = failureOf(result);
+  if (failure) throw new Error(`QQ 拒绝${what}：${failure}`);
   return result;
 }
 
@@ -297,6 +305,7 @@ function createReceiver(session, self, emit, current, options = {}) {
     }
     // Other gray tips are system lines (joins, pokes, bans); updates are edits of messages already seen.
     if (gray || update) return;
+    messageGroups.add(groupId);
     const flags = { atMe: false, atAll: false };
     let text = input.elements.map(element => elementText(element, self, flags)).join('').trim();
     if (!text) return;
@@ -343,24 +352,52 @@ function createReceiver(session, self, emit, current, options = {}) {
   // Catching up. QQ pushes what it missed when it comes back online, but for a busy group possibly only the latest part:
   // fetch each watched group's history back to `since` and report it like received messages (`backfill: true`).
   // The host drops the ones it already has.
+  // One page of history. The newest page comes from getAioFirstViewLatestMsgs, or, when QQ refuses that, from
+  // getMsgsIncludeSelf starting at the newest message; older pages from getMsgsIncludeSelf at the oldest one so far.
+  // A refusal names each method tried and what QQ answered.
+  async function historyPage(service, peer, anchor) {
+    const size = opts.backfillPageSize;
+    const attempts = anchor === '0'
+      ? [['getAioFirstViewLatestMsgs', [peer, size]], ['getMsgsIncludeSelf', [peer, '0', size, true]]]
+      : [['getMsgsIncludeSelf', [peer, anchor, size, true]]];
+    const refused = [];
+    for (const [name, args] of attempts) {
+      if (typeof service?.[name] !== 'function') continue;
+      try {
+        const result = await withTimeout(Promise.resolve(service[name](...args)), 10000, '超时');
+        const failure = failureOf(result);
+        if (!failure) return Array.isArray(result?.msgList) ? result.msgList : [];
+        refused.push(`${name} ${failure}`);
+      } catch (error) { refused.push(`${name} ${error.message}`); }
+    }
+    throw new Error(`QQ 拒绝获取历史消息（${refused.join('，')}）`);
+  }
+  // A group's messages sent since `since`, oldest first, and how many messages QQ returned in all.
   async function historySince(groupId, since) {
     const service = session.getMsgService?.();
     const peer = { chatType: 2, peerUid: groupId, guildId: '' };
-    const latest = typeof service?.getAioFirstViewLatestMsgs === 'function';
-    const older = typeof service?.getMsgsIncludeSelf === 'function';
-    if (!latest && !older) { const error = new Error('当前 QQ 版本不支持获取历史消息'); error.unsupported = true; throw error; }
+    if (typeof service?.getAioFirstViewLatestMsgs !== 'function' && typeof service?.getMsgsIncludeSelf !== 'function') {
+      const error = new Error('当前 QQ 版本不支持获取历史消息');
+      error.unsupported = true;
+      throw error;
+    }
     const found = new Map();
+    let returned = 0;
     let anchor = '0';
     for (let page = 0; page < opts.backfillPages && current(); page++) {
-      if (anchor !== '0' && !older) break;
-      const request = anchor === '0' && latest ? service.getAioFirstViewLatestMsgs(peer, opts.backfillPageSize)
-        : service.getMsgsIncludeSelf(peer, anchor, opts.backfillPageSize, true);
-      const result = outcome(await withTimeout(Promise.resolve(request), 10000, '获取历史消息超时'), '获取历史消息');
-      const list = Array.isArray(result?.msgList) ? result.msgList : [];
+      let list;
+      try { list = await historyPage(service, peer, anchor); }
+      catch (error) {
+        // A refused later page keeps what the earlier ones gave.
+        if (page === 0) throw error;
+        report(`group/history ${groupId}`, new Error(`第 ${page + 1} 页：${error.message}`));
+        break;
+      }
       let oldest = null;
       for (const item of list) {
         const id = str(item?.msgId);
         if (!/^\d+$/.test(id)) continue;
+        returned++;
         const time = Number(item.msgTime) || 0;
         if (!oldest || time < oldest.time) oldest = { id, time };
         if (time >= since && !found.has(id)) found.set(id, item);
@@ -369,38 +406,73 @@ function createReceiver(session, self, emit, current, options = {}) {
       if (!oldest || oldest.time < since || list.length < opts.backfillPageSize || oldest.id === anchor) break;
       anchor = oldest.id;
     }
-    return [...found.values()].sort((a, b) => (Number(a.msgTime) || 0) - (Number(b.msgTime) || 0));
+    return { items: [...found.values()].sort((a, b) => (Number(a.msgTime) || 0) - (Number(b.msgTime) || 0)), returned };
+  }
+  // Which groups to catch up: the read list, or, when reading every group, QQ's group list once it has stopped
+  // growing, plus any group a message came from in this run.
+  async function backfillTargets() {
+    if (watched.size) return { mode: 'list', ids: [...watched] };
+    for (let size = -1, waited = 0; joined.size !== size && waited < opts.groupListWaitMs; waited += opts.groupListSettleMs) {
+      size = joined.size;
+      await new Promise(resolve => later(resolve, opts.groupListSettleMs));
+    }
+    return { mode: 'all', ids: [...new Set([...joined.keys(), ...messageGroups])] };
   }
   let backfilling = false;
   let queuedSince = null;
+  const messageGroups = new Set();
   let historyUnsupported = false;
   async function backfill(from, reason) {
     if (!opts.backfill || historyUnsupported || !current() || !(from > 0)) return;
     if (backfilling) { queuedSince = Math.min(queuedSince ?? Infinity, from); return; }
     backfilling = true;
     const since = Math.max(Math.floor(from), nowSeconds() - opts.backfillMinutes * 60);
-    const targets = watched.size ? [...watched] : [...joined.keys()];
-    let groups = 0;
+    let returned = 0;
     let messages = 0;
-    try {
-      for (const groupId of targets) {
-        if (!current()) return;
-        try {
-          const items = await historySince(groupId, since);
-          groups++;
-          for (const item of items) {
-            if (!current()) return;
-            const input = { ...item, chatType: 2, peerUid: str(item.peerUid) || groupId, peerUin: validUin(item.peerUin) ? str(item.peerUin) : groupId };
-            const event = await message(input, false).catch(error => { report('msg/history', error); return undefined; });
-            if (event && current()) { emit({ ...event, backfill: true }); messages++; }
-          }
-        } catch (error) {
-          report(`group/history ${groupId}`, error);
-          if (error.unsupported) { historyUnsupported = true; break; }
+    const errors = new Map();
+    const pause = ms => new Promise(resolve => later(resolve, ms));
+    // true when the group's history came back (even if empty); false when QQ refused it.
+    const catchUp = async groupId => {
+      try {
+        const history = await historySince(groupId, since);
+        returned += history.returned;
+        for (const item of history.items) {
+          if (!current()) return true;
+          const input = { ...item, chatType: 2, peerUid: str(item.peerUid) || groupId, peerUin: validUin(item.peerUin) ? str(item.peerUin) : groupId };
+          const event = await message(input, false).catch(error => { report('msg/history', error); return undefined; });
+          if (event && current()) { emit({ ...event, backfill: true }); messages++; }
         }
-        await new Promise(resolve => later(resolve, opts.backfillGapMs));
+        errors.delete(groupId);
+        return true;
+      } catch (error) {
+        if (error.unsupported) historyUnsupported = true;
+        errors.set(groupId, error);
+        return false;
       }
-      if (current()) emit({ type: 'backfill', reason, since, groups, messages });
+    };
+    try {
+      const { mode, ids } = await backfillTargets();
+      let failed = [];
+      for (const groupId of ids) {
+        if (!current() || historyUnsupported) break;
+        if (!(await catchUp(groupId))) failed.push(groupId);
+        await pause(opts.backfillGapMs);
+      }
+      // One more try for the refused ones after a pause: a refusal can be momentary.
+      if (failed.length && !historyUnsupported && current()) {
+        await pause(opts.backfillRetryMs);
+        const again = [];
+        for (const groupId of failed) {
+          if (!current()) break;
+          if (!(await catchUp(groupId))) again.push(groupId);
+          await pause(opts.backfillGapMs);
+        }
+        failed = again;
+      }
+      if (!current()) return;
+      if (historyUnsupported) report('group/history', errors.values().next().value);
+      else for (const groupId of failed) report(`group/history ${groupId}`, errors.get(groupId));
+      emit({ type: 'backfill', reason, since, mode, groups: ids.length, failed: historyUnsupported ? ids.length : failed.length, returned, messages });
     } finally {
       backfilling = false;
       if (queuedSince !== null && current()) { const next = queuedSince; queuedSince = null; backfill(next, reason); }
