@@ -1,0 +1,428 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #eef1f4;
+  --surface: #ffffff;
+  --surface-2: #f4f7fa;
+  --text: #16222e;
+  --dim: #5b6b7a;
+  --border: #d7dee5;
+  --accent: #0b5cad;
+  --accent-ink: #ffffff;
+  --red: #d23c2a;
+  --red-bg: #fdecea;
+  --amber: #b97a12;
+  --amber-bg: #fdf3e0;
+  --green: #1e8a4c;
+  --green-bg: #e6f4ec;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10161c;
+    --surface: #1a232d;
+    --surface-2: #212c38;
+    --text: #e8eef4;
+    --dim: #93a5b5;
+    --border: #2e3d4b;
+    --accent: #3d8fd6;
+    --accent-ink: #ffffff;
+    --red: #ff7a68;
+    --red-bg: #3d2320;
+    --amber: #e5ac4e;
+    --amber-bg: #3a2f1a;
+    --green: #4cc07c;
+    --green-bg: #1d3325;
+  }
+}
+
+body {
+  font-family:
+    system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif;
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Instant press feedback: every tappable control dips slightly the moment
+   it's touched, so a tap never feels ignored while the app catches up.
+   ~120ms ease-out — a functional micro-interaction, kept subtle. */
+.pressable {
+  transition: transform 120ms ease-out;
+  -webkit-tap-highlight-color: transparent;
+}
+.pressable:active {
+  transform: scale(0.94);
+}
+
+/* The check mark pops in when a todo flips to done (the flip itself is
+   optimistic — this just confirms it landed). */
+@keyframes check-pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.check-pop {
+  display: inline-block;
+  animation: check-pop 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pressable {
+    transition: none;
+  }
+  .pressable:active {
+    transform: none;
+  }
+  .check-pop {
+    animation: none;
+  }
+}
+
+/* =====================================================================
+   QQ 群待办 page (ported from openmuse-qq space/index.html — the user's
+   own single-file UI; contract: docs/SPACE-UI.md in that repo).
+   Everything is scoped under .qqpage: the page brings its own design
+   tokens, which shadow the artifact tokens inside this subtree only.
+   Layout: one 720px reading column. Status line → filter tiles (the
+   counts ARE the filters) → add row → todo list with tear-off-calendar
+   date blocks and a calendar button → activities → folded group
+   picker → folded run log.
+   ===================================================================== */
+.qqpage {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f5f7fa;
+  --line: #dde3ea;
+  --fg: #17202b;
+  --muted: #5d6a79;
+  --accent: #0b5cad;
+  --accent-fg: #ffffff;
+  --accent-soft: #e3eefa;
+  --ok: #1d7f4e;
+  --ok-soft: #e1f2e9;
+  --warn: #9a5a00;
+  --warn-soft: #fbefd9;
+  --danger: #b8382a;
+  --danger-soft: #fbe5e2;
+  --shadow: 0 1px 2px rgb(23 32 43 / .06);
+  --knob: #ffffff;
+  --font-text: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-num: "Barlow Semi Condensed", "DIN Alternate", "Arial Narrow", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.6 var(--font-text);
+  min-height: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  .qqpage {
+    --bg: #0f141a; --surface: #161d25; --surface-2: #1c242e; --line: #2a3542; --fg: #e6ecf2; --muted: #93a1b0;
+    --accent: #5aa2ef; --accent-fg: #0b1520; --accent-soft: #16304b; --ok: #4cc38a; --ok-soft: #14301f;
+    --warn: #e5a54b; --warn-soft: #33260f; --danger: #ef7a6c; --danger-soft: #3a1c18; --shadow: none; --knob: #e6ecf2;
+    color-scheme: dark;
+  }
+}
+.qqpage [hidden] { display: none !important; }
+.qqpage h1, .qqpage h2 { margin: 0; text-wrap: balance; }
+.qqpage button, .qqpage input { font: inherit; color: inherit; }
+.qqpage button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* The theme's base layer gives every control a 2rem min-height; the
+   page's own design sizes its controls (24px check circles, compact
+   links), so reset it inside the page subtree. */
+.qqpage button, .qqpage [role="button"], .qqpage select, .qqpage summary, .qqpage input { min-height: 0; }
+.qqpage :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.qqpage .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.qqpage .page { max-width: 760px; margin: 0 auto; padding-block: 20px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 28px; }
+
+/* Status line */
+.qqpage .top { display: grid; gap: 6px; }
+.qqpage .top-row { display: flex; align-items: flex-start; gap: 12px; }
+.qqpage .title-block { margin-right: auto; display: grid; gap: 2px; min-width: 0; }
+.qqpage .top h1 { font-size: 22px; font-weight: 700; }
+.qqpage .today { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; color: var(--muted); font-size: 14px; }
+.qqpage .today b { color: var(--fg); font-size: 17px; font-weight: 700; }
+.qqpage .today .tag { font-size: 12px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0 8px; }
+.qqpage .live { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; flex-wrap: wrap; }
+.qqpage .live b { color: var(--fg); font-weight: 500; }
+.qqpage .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); flex: none; }
+.qqpage .dot.off { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.qqpage .dot.wait { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.qqpage .sync-error { color: var(--danger); }
+.qqpage .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; font-size: 14px; }
+.qqpage .btn:hover { border-color: var(--accent); color: var(--accent); }
+.qqpage .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.qqpage .btn.primary:hover { color: var(--accent-fg); filter: brightness(1.08); }
+.qqpage .btn:disabled { opacity: .55; cursor: default; }
+.qqpage .note { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+
+/* Filter tiles */
+.qqpage .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.qqpage .tile { display: grid; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); }
+.qqpage .tile .n { font-size: 30px; line-height: 1; font-weight: 600; }
+.qqpage .tile .l { font-size: 13px; color: var(--muted); }
+.qqpage .tile[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+.qqpage .tile[aria-pressed="true"] .l { color: inherit; opacity: .8; }
+.qqpage .tile.open .n { color: var(--danger); }
+.qqpage .tile.done .n { color: var(--ok); }
+.qqpage .tile[aria-pressed="true"] .n { color: inherit; }
+
+/* Add row: folded into one line until needed */
+.qqpage .add-toggle { width: 100%; border: 1px dashed var(--line); background: transparent; color: var(--accent); border-radius: 10px; padding: 10px 12px; font-size: 14px; text-align: left; }
+.qqpage details.groups.unavailable .g-tools, .qqpage details.groups.unavailable .g-foot { display: none; }
+.qqpage .add-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
+.qqpage .add { display: flex; gap: 8px; flex-wrap: wrap; }
+.qqpage .add input[type="text"] { flex: 1 1 220px; min-width: 0; }
+.qqpage .add input[type="date"], .qqpage .edit input[type="date"], .qqpage .schedule input[type="date"] { flex: 1 1 150px; min-width: 0; }
+.qqpage .add input[type="time"], .qqpage .edit input[type="time"], .qqpage .schedule input[type="time"] { flex: 0 1 120px; min-width: 0; }
+.qqpage .field { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 7px 10px; font-size: 14px; }
+.qqpage .field:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Lists */
+.qqpage .batch-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.qqpage .section { display: grid; gap: 10px; }
+.qqpage .section h2 { font-size: 16px; font-weight: 700; display: flex; align-items: baseline; gap: 8px; }
+.qqpage .section h2 small { font-size: 13px; color: var(--muted); font-weight: 400; }
+.qqpage .group-label { font-size: 12px; color: var(--muted); letter-spacing: .08em; margin-top: 6px; display: flex; gap: 6px; align-items: baseline; }
+.qqpage .group-label b { color: var(--fg); font-weight: 600; letter-spacing: .04em; }
+.qqpage .group-label.urgent b { color: var(--warn); }
+.qqpage .banner { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; border-radius: 10px; padding: 9px 12px; background: var(--danger-soft); color: var(--danger); font-size: 13.5px; }
+.qqpage .banner span:last-child { margin-left: auto; }
+.qqpage .today .sum { color: var(--muted); }
+.qqpage .today .sum b { font-size: inherit; color: var(--fg); font-weight: 600; }
+.qqpage #refresh[aria-busy="true"] { opacity: .6; pointer-events: none; }
+.qqpage .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.qqpage .item { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 12px 14px; align-items: start; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.qqpage .item.is-done { opacity: .62; }
+.qqpage .item.is-done .title { text-decoration: line-through; text-decoration-color: var(--muted); }
+.qqpage .item.is-expired { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+
+.qqpage .check { width: 24px; height: 24px; margin-top: 14px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); display: grid; place-items: center; padding: 0; flex: none; }
+.qqpage .check:hover { border-color: var(--ok); }
+.qqpage .check svg { width: 14px; height: 14px; opacity: 0; }
+.qqpage .check[aria-pressed="true"] { background: var(--ok); border-color: var(--ok); }
+.qqpage .check[aria-pressed="true"] svg { opacity: 1; }
+.qqpage .check path { fill: none; stroke: var(--surface); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Tear-off desk calendar: month band, big day, weekday */
+.qqpage .cal { width: 52px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); text-align: center; background: var(--surface-2); }
+.qqpage .cal .m { display: block; background: var(--accent); color: var(--accent-fg); font-size: 11px; line-height: 18px; letter-spacing: .06em; }
+.qqpage .cal .d { display: block; font-size: 26px; line-height: 30px; font-weight: 700; }
+.qqpage .cal .w { display: block; font-size: 11px; color: var(--muted); line-height: 16px; padding-bottom: 3px; }
+.qqpage .cal.none .m { background: var(--line); color: var(--muted); }
+.qqpage .is-expired .cal .m { background: var(--danger); }
+
+.qqpage .body { display: grid; gap: 6px; min-width: 0; }
+.qqpage .title { font-size: 16px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.qqpage .quote { margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+/* The event's own time, shown next to the action deadline's countdown:
+   the deadline drives the tear-off block and the days-left number, this
+   line is the "when does it happen" half of the split. */
+.qqpage .event-time { margin: 0; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; }
+/* Structured fields, folded: the card stays at title / deadline /
+   one-line action until the reader opens 详情. Contacts are in here —
+   folded by default. */
+.qqpage .todo .more { grid-column: 1 / -1; }
+.qqpage .more summary { cursor: pointer; list-style: none; font-size: 13px; color: var(--accent); padding: 2px 0; width: fit-content; }
+.qqpage .more summary::-webkit-details-marker { display: none; }
+.qqpage .more summary::after { content: " ▾"; }
+.qqpage .more[open ] summary::after { content: " ▴"; }
+.qqpage .field-rows { margin: 4px 0 0; display: grid; gap: 4px; }
+.qqpage .field-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 8px; font-size: 13.5px; align-items: baseline; }
+.qqpage .field-row dt { color: var(--muted); font-size: 12.5px; }
+.qqpage .field-row dd { margin: 0; overflow-wrap: anywhere; }
+.qqpage .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; color: var(--muted); }
+.qqpage .chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 8px; font-size: 12px; background: var(--surface-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.qqpage .chip.src { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.qqpage .chip.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+.qqpage .chip.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.qqpage .chip.credit { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.qqpage .chip.example { border-style: dashed; }
+.qqpage .todo .body { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.qqpage .todo .title, .qqpage .todo .quote { grid-column: 1 / -1; }
+.qqpage .actions { display: flex; gap: 4px; align-items: center; }
+.qqpage .actions .spacer { flex: 1; }
+.qqpage .cal-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent); background: var(--surface); color: var(--accent);
+  border-radius: 999px; padding: 3px 12px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.qqpage .cal-btn:hover { background: var(--accent-soft); }
+.qqpage .cal-btn svg { width: 14px; height: 14px; flex: none; }
+.qqpage .cal-btn.added { border-color: transparent; background: var(--ok-soft); color: var(--ok); }
+/* Syncing is its own state: dashed border and muted ink, clearly not
+   the confirmed (green, solid) 已在日历 look. It stays tappable —
+   a tap queues the reverse operation — so no busy fade-out. */
+.qqpage .cal-btn.syncing { border-style: dashed; border-color: var(--muted); background: var(--surface); color: var(--muted); }
+.qqpage .cal-btn .q-hint { font-size: 12px; opacity: .75; }
+.qqpage .cal-btn:disabled { opacity: .6; cursor: wait; }
+/* Full card width: without the span, the card grid auto-places this into
+   the narrow date-block column on phones and it wraps a few chars a line. */
+.qqpage .cal-error { color: var(--danger); font-size: 12.5px; grid-column: 1 / -1; overflow-wrap: anywhere; }
+.qqpage .schedule { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13.5px; }
+.qqpage .schedule span { flex: 1 1 100%; }
+.qqpage .item.editing { grid-template-columns: 24px auto minmax(0, 1fr); }
+.qqpage .link { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--muted); }
+.qqpage .link:hover { background: var(--surface-2); color: var(--fg); }
+.qqpage .link.danger:hover { color: var(--danger); }
+
+.qqpage .due { text-align: right; display: grid; gap: 2px; justify-items: end; min-width: 64px; }
+.qqpage .due .left { font-size: 30px; line-height: 1; font-weight: 600; }
+.qqpage .due .left small { font-size: 14px; font-weight: 500; margin-left: 2px; color: var(--muted); }
+.qqpage .due .at { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.qqpage .due.soon .left { color: var(--warn); }
+.qqpage .due.past .left { color: var(--danger); font-size: 18px; }
+
+.qqpage .confirm { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--danger-soft); font-size: 13.5px; }
+.qqpage .confirm .btn.primary { background: var(--danger); border-color: var(--danger); }
+.qqpage .edit { display: grid; gap: 8px; }
+.qqpage .edit .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.qqpage .edit input[type="text"] { flex: 1 1 200px; min-width: 0; }
+
+.qqpage .error { display: grid; gap: 10px; justify-items: center; padding: 24px 16px; text-align: center; color: var(--danger); border: 1px dashed var(--line); border-radius: 12px; }
+.qqpage .empty { padding: 28px 16px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 12px; }
+
+/* Activities share the date block, without the checkbox */
+.qqpage .item.activity { grid-template-columns: auto minmax(0, 1fr); }
+
+/* Which groups are read: rarely needed, so it stays folded */
+.qqpage details.groups { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.qqpage details.groups summary { padding: 12px 14px; cursor: pointer; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; list-style: none; }
+.qqpage details.groups summary::-webkit-details-marker { display: none; }
+.qqpage .g-title { font-weight: 700; font-size: 16px; }
+.qqpage .g-sub { color: var(--muted); font-size: 13px; }
+.qqpage .g-open { margin-left: auto; color: var(--accent); font-size: 13px; }
+.qqpage .g-body { padding: 0 14px 14px; display: grid; gap: 10px; }
+.qqpage .g-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.qqpage .g-tools input { flex: 1 1 180px; min-width: 0; }
+.qqpage .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.qqpage .seg button { border: 0; background: var(--surface); padding: 6px 12px; font-size: 13px; color: var(--muted); }
+.qqpage .seg button + button { border-left: 1px solid var(--line); }
+.qqpage .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.qqpage .g-list { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.qqpage .g-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+.qqpage .g-row:first-child { border-top: 0; }
+.qqpage .g-name { font-weight: 500; overflow-wrap: anywhere; }
+.qqpage .g-meta { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.qqpage .switch { width: 44px; height: 26px; border-radius: 999px; border: 0; background: var(--line); position: relative; padding: 0; }
+.qqpage .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 2px rgb(0 0 0 / .25); }
+.qqpage .switch[aria-checked="true"] { background: var(--ok); }
+.qqpage .switch[aria-checked="true"]::after { transform: translateX(18px); }
+.qqpage .g-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.qqpage .g-foot .g-changed { margin-right: auto; font-size: 13px; color: var(--warn); }
+.qqpage .g-empty { padding: 16px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* Run log */
+.qqpage details.log { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.qqpage details.log summary { padding: 12px 14px; cursor: pointer; font-weight: 500; display: flex; gap: 8px; align-items: baseline; list-style: none; }
+.qqpage details.log summary::-webkit-details-marker { display: none; }
+.qqpage details.log summary::before { content: "▸"; color: var(--muted); }
+.qqpage details.log[open] summary::before { content: "▾"; }
+.qqpage details.log summary small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.qqpage .log ol { list-style: none; margin: 0; padding: 0 14px 14px; display: grid; gap: 8px; }
+.qqpage .log li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; font-size: 14px; }
+.qqpage .log time { color: var(--muted); font-size: 13px; padding-top: 1px; }
+.qqpage .log .machine { padding: 0 14px 14px; font-size: 13px; color: var(--muted); }
+
+.qqpage .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; box-shadow: 0 6px 20px rgb(0 0 0 / .2); z-index: 20; }
+.qqpage .toast button { background: none; border: 0; color: inherit; font-weight: 700; padding: 4px 8px; border-radius: 6px; }
+.qqpage .toast button:hover { background: color-mix(in srgb, var(--bg) 18%, transparent); }
+
+@media (max-width: 600px) {
+  .qqpage .page { gap: 22px; padding-block: 12px 40px; }
+  .qqpage .top h1 { font-size: 20px; }
+  /* Filter tiles stay reachable while scrolling a long list */
+  .qqpage::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+  .qqpage .tiles { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px;
+    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left, 0px))) calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+    padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px); }
+  .qqpage .tile { padding: 8px 4px; text-align: center; justify-items: center; min-height: 56px; align-content: center; }
+  .qqpage .tile .n { font-size: 22px; }
+  .qqpage .tile .l { font-size: 12px; white-space: nowrap; }
+  /* iOS zooms into inputs under 16px */
+  .qqpage .field { font-size: 16px; padding: 9px 12px; }
+  .qqpage .add .btn { padding: 9px 18px; font-size: 16px; }
+
+  /* Todo card: date | title + days left | check, then quote, source and actions across the full width */
+  .qqpage .item { padding: 12px; gap: 6px 12px; border-radius: 14px; }
+  .qqpage .item.todo { grid-template-columns: 48px minmax(0, 1fr) 40px;
+    grid-template-areas: "cal title check" "cal due check" "quote quote quote" "etime etime etime" "meta meta meta" "more more more" "actions actions actions" "confirm confirm confirm"; }
+  .qqpage .todo .body { display: contents; }
+  .qqpage .todo .cal { grid-area: cal; width: 48px; align-self: start; }
+  .qqpage .todo .title { grid-area: title; font-size: 16px; }
+  .qqpage .todo .due { grid-area: due; display: flex; align-items: baseline; gap: 6px; justify-items: start; text-align: left; min-width: 0; }
+  .qqpage .todo .due .left { font-size: 15px; font-weight: 700; }
+  .qqpage .todo .due .left small { font-size: 13px; }
+  .qqpage .todo .due.past .left { font-size: 14px; }
+  .qqpage .todo .quote { grid-area: quote; margin-top: 4px; }
+  .qqpage .todo .event-time { grid-area: etime; }
+  .qqpage .todo .meta { grid-area: meta; }
+  .qqpage .todo .more { grid-area: more; }
+  .qqpage .todo .actions { grid-area: actions; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+  .qqpage .todo .confirm { grid-area: confirm; }
+  .qqpage .todo .check { grid-area: check; justify-self: end; width: 34px; height: 34px; margin-top: 0; }
+  .qqpage .todo .check svg { width: 18px; height: 18px; }
+  .qqpage .link { padding: 8px 14px; font-size: 14px; min-height: 36px; }
+  .qqpage .confirm .btn { padding: 8px 16px; }
+  .qqpage .item.editing { grid-template-columns: 48px minmax(0, 1fr); }
+  .qqpage .item.editing > span:first-child { display: none; }
+  .qqpage .item.editing .cal { width: 48px; }
+  .qqpage .edit .btn { padding: 8px 18px; }
+  .qqpage .cal .d { font-size: 24px; line-height: 28px; }
+
+  .qqpage .item.activity { grid-template-columns: 48px minmax(0, 1fr); }
+  .qqpage .item.activity .cal { width: 48px; }
+  .qqpage .chip { font-size: 12.5px; padding: 2px 9px; }
+  .qqpage .cal-btn { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+  .qqpage .todo .schedule { grid-area: confirm; }
+  .qqpage .schedule .btn { padding: 8px 16px; }
+  .qqpage details.groups summary { padding: 14px 12px; }
+  .qqpage .g-body { padding: 0 12px 12px; }
+  .qqpage .seg button { padding: 8px 14px; font-size: 14px; }
+  .qqpage .g-row { padding: 12px; }
+  .qqpage .today b { font-size: 16px; }
+  .qqpage details.log summary { padding: 14px 12px; }
+  .qqpage .log ol { padding: 0 12px 12px; }
+  .qqpage .log .machine { padding: 0 12px 12px; }
+  .qqpage .toast { left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); transform: none; justify-content: space-between; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qqpage .item, .qqpage .tile, .qqpage .check, .qqpage .switch { transition: background-color .15s, border-color .15s, opacity .2s; }
+  .qqpage .switch::after { transition: transform .15s; }
+}
