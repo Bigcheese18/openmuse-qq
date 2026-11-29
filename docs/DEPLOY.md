@@ -2,7 +2,7 @@
 
 > 目标：让 openmuse-qq 常驻运行，持续保存选定群的消息，供 AI 助手读取。
 > 部署出来的只有一个后台服务，没有界面；只有首次登录时需要人用手机 QQ 扫码。
-> 给 Muse 用：不用看这篇，把 [MUSE_DEPLOY.md](../MUSE_DEPLOY.md) 交给 Muse，它会在 InstaBox 机器上按那份清单部署。
+> 给 Muse 用：不用看这篇，把 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 交给 Muse，它会在 InstaBox 机器上按那份清单部署。
 
 ## 1. 准备
 
@@ -16,7 +16,7 @@
 
 | 机器 | 能否使用 | 说明 |
 | --- | --- | --- |
-| 给 Muse 用 | 只能用 InstaBox 机器 | Muse 只能通过 InstaBox 连接器在机器上执行命令、取文件；它没有 SSH，连不上你自己的 VPS。按 [MUSE_DEPLOY.md](../MUSE_DEPLOY.md) 部署 |
+| 给 Muse 用 | 只能用 InstaBox 机器 | Muse 只能通过 InstaBox 连接器在机器上执行命令、取文件；它没有 SSH，连不上你自己的 VPS。按 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 部署 |
 | 有 Docker 的 VPS 或服务器 | 可以 | 用 Docker 方式（第 4 节），也可以用脚本方式 |
 | 不能运行 Docker 的容器或沙盒 | 可以 | 用脚本方式（第 3 节） |
 | 会定时休眠的机器 | 可以 | 需要外部定时唤醒。休眠期间的消息在唤醒后由 QQ 补推，`maxAgeMinutes`（默认 24 小时）以内的都会保存 |

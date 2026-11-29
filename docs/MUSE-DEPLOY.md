@@ -1,65 +1,229 @@
-# 用这个仓库部署 QQ 群待办（给 Muse 的指南）
+# 用这个仓库部署 QQ 群待办（给 Muse 的执行清单）
 
-> 目标：别人把这个仓库地址发给自己的 Muse，Muse 照着这篇能把整套东西部署出来：监听器 + 空间。
-> 这篇是给 Muse 看的操作指南，不是给普通开发者的。接口和同步规则的权威约定在 [SPACE-UI.md](SPACE-UI.md) 和 [SPACE.md](SPACE.md)，这篇只讲部署顺序和接线。
+> 目标：别人把这个仓库地址发给自己的 Muse，Muse 照着这篇从上到下执行，把整套东西部署出来：InstaBox 机器上的**监听器** + Muse 里的**「QQ群待办监听」空间**。
+> 这篇只讲部署顺序和接线。接口和同步规则的权威约定在 [SPACE-UI.md](SPACE-UI.md) 和 [SPACE.md](SPACE.md)；人工部署和原理见 [DEPLOY.md](DEPLOY.md) 和 [README](../README.md)。
 
-## 0. 先说清楚：什么能做到，什么不能一键
+用户发给 Muse 的话：
 
-能做到：仓库里有全部源码和接口约定，Muse 按下面顺序能把监听器和空间都搭起来。
+> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台机器跑监听器，再建一个「QQ群待办监听」空间。
 
-不能一键的几件事（别把做不到的说成能做到）：
+---
 
-- **空间不能从仓库直接导入。** 目前没有“仓库地址 → 现成空间”的导入入口。Muse 要在自己的运行时里新建一个 web_fullstack 空间，再把 `space/backend/`、`space/frontend/` 的源码放进去重建（第 3 节）。空间的身份（slug、数据库、定时任务）存在 Muse 运行时里，不在仓库里。
-- **监听器要一台真机器 + 人工扫码。** 部署机器必须是 Muse 能连到的 Linux 机器；QQ 登录要人用手机 QQ 摄像头对着屏幕扫码，二维码约 2 分钟过期，这一步没法自动化。
-- **日历要用户自己的配对手机。** 加入/移出日历是写用户自己手机上的日历，部署的那个用户必须在 Muse 里配对了自己的手机，换一个人要重新配对。
-- **同步 agent 要能连到部署机器。** 空间后端连不上部署机器，同步、群名单、运行状态都走 agent 中转（第 4 节）。部署的 Muse 必须有办法在部署机器上执行命令，否则同步跑不起来。
+## 0. 先说清楚
 
-部署完得到的是：监听器常驻读群消息，空间页面看待办，每 30 分钟自动同步一次，打开页面有待命助手，点加入日历能写进手机日历。
+### 整体结构：为什么一定要用 InstaBox，不能用 VPS
 
-## 1. 部署前需要用户提供什么
+```
+ Muse 空间「QQ群待办监听」（页面 + 后端 + 数据库 + 每 30 分钟的定时同步）
+   │  后端连不上任何机器，只能派 agent（spawnTask）去做
+   ▼
+ Muse agent ──InstaBox 连接器（执行命令、取文件）──► InstaBox 机器
+   │                                                └─ openmuse-qq + Linux QQ（Xvfb 虚拟屏幕）
+   │                                                     └─ data/：群消息、图片、群文件、状态
+   ├──日历工具──► 用户配对的手机日历
+   └──✗──► 你自己的 VPS          （Muse 没有 SSH，连不上）
+```
 
-先问用户要这几样，缺一个都部署不下去：
+- 空间后端不能主动连接任何机器。同步、群名单、运行状态、日历都是后端派 Muse 的 agent 去做，agent 做完再调后端动作回报（第 7 节）。
+- agent 在部署机器上执行命令、取图片和文件，唯一的通道是 **InstaBox 连接器**。Muse 没有 SSH，**连不上用户自己的 VPS 或服务器**：监听器装在 VPS 上，同步就读不到消息。所以这份清单只用 InstaBox 机器。
+- VPS、Docker、SSH 隧道 + VNC 的部署方式留给能 SSH 的 AI 或人工，见 [DEPLOY.md](DEPLOY.md)。
 
-- **一台 Linux 机器**：Debian / Ubuntu（脚本方式），或装了 Docker 和 Compose v2.24 以上的机器（Docker 方式）。机器要能联网，并能被 Muse 连到（能执行命令）。
-- **一个 QQ 号**：建议用小号。部署时人要在旁边，用手机 QQ 摄像头对着屏幕扫码登录。
-- **要读取的群名单**：群号列表。没有名单也可以先部署，登录后再选群。
-- **一台配对了 Muse 的手机**：用来写日历。没配对也能部署，日历功能用不了。
-- **时区**：中国北京时间（Asia/Shanghai，UTC+8）。建全天事件必须用截止日当天的 UTC 零点（见 SPACE-UI.md §2 时区硬规则）。
+### 什么能做到，什么不能一键（别把做不到的说成能做到）
 
-## 2. 部署监听器（`src/`，详见 [DEPLOY.md](DEPLOY.md)）
+- **空间不能从仓库直接导入。** 目前没有“仓库地址 → 现成空间”的入口。要新建一个 web_fullstack 空间，再把 `space/backend/`、`space/frontend/` 的源码放进去重建（第 6 节）。空间的身份（slug、数据库、定时任务）存在 Muse 运行时里，不在仓库里。
+- **QQ 登录要人扫码。** 用户必须用手机 QQ 的摄像头对着屏幕扫二维码，二维码约 2 分钟过期。你能做的是用 `node src/main.mjs qr` 截屏、把图发给用户，然后等他扫完（第 4 节）。
+- **日历要用户自己的配对手机。** 加入/移出日历写的是用户真实的手机日历，部署的用户必须在 Muse 里配对了自己的手机；没配对也能部署，只是日历功能用不了。
 
-1. 先验证这台机器能登录 QQ（DEPLOY.md §2）：`scripts/install.sh`，再 `OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh`，VNC 连进去扫码，日志出现 `QQ <号> 已登录` 才能继续。
-2. 正式安装：脚本方式 `scripts/install.sh` 后 `scripts/run.sh`；Docker 方式 `docker compose build` 后 `docker compose up -d`。数据写在仓库下的 `data/`（消息、图片、群文件、群列表、运行状态）。
-3. 选群：`node src/main.mjs watch <群号...>`，程序运行中立即切换名单，不重启 QQ。
-4. 检查：`node src/main.mjs health`，状态正常、在听 N 个群才算好。
+部署完得到的是：监听器常驻读群消息；空间页面看待办；每 30 分钟自动同步一次；打开页面有待命助手；点加入日历能写进手机日历。
 
-## 3. 在 Muse 里重建空间（`space/backend/` + `space/frontend/`）
+---
 
-1. 在 Muse 里新建一个 web_fullstack 空间（不能从仓库导入，要新建）。
-2. 后端用 `space/backend/` 里的快照：
-   - `server/actions.ts`——全部 server actions（待办增删改查、同步、真实手机日历流程、监听状态缓存与运行日志）。
-   - `server/schema.ts`——Drizzle 表结构：todos / group_names / sync_state / deleted_todos / listener_state / calendar_state / agent_tasks / sync_log。
-   - `drizzle/`——0001–0011 号迁移，按编号顺序应用，与 schema.ts 一一对应。
-   - `space.json`——空间元信息：入口 `client/dist/index.html`，runtime typescript，slug `qqqun-dai-ban-jian-ting-2`，每 30 分钟自动同步一次（managedCronJobs：`requestSync`，`interval@30m`）。
-3. 前端用 `space/frontend/` 里的 React 源码快照（构建产物为 `client/dist/index.html`，构建方式见 `space/frontend/README.md`）。
-4. 接口按 [SPACE-UI.md §2](SPACE-UI.md#2-后端接口) 实现：7 个基本接口（`listtodos`、`getsyncstatus`、`requestsync`、`addtodo`、`updatetodo`、`settodostatus`、`deletetodo`）必须有；4 个可选接口（`listgroups`、`savegroups`、`getlistenerstatus`、`listsynclog`）按需实现；同步 agent 专用的 `updatelistenerstate`、`importJudgedTodos`、`confirmCalendar`、`requestCalendar`、`getcalendarstate`、`warmUpAgent`、`pollAgentCommands`、`getAgentStatus` 也要配齐。
+## 执行规则（先读）
 
-## 4. 接线：同步、待命、日历
+- **按顺序执行**，每步检查“成功判据”；不满足就按“失败时”处理，不要跳步，不要自己发明替代方案。
+- 标 **【停：问用户】** 的地方，必须等用户回复或操作完再继续。
+- 第 2~5 步的命令全部用 **InstaBox 连接器在同一台机器上**执行。记下两个值，第 6 步要用：
+  - `<HOST>`：这台机器在 InstaBox 里的名字；
+  - `<DIR>`：安装目录的绝对路径，默认 `$HOME/openmuse-qq`，用 `cd ~/openmuse-qq && pwd` 得到。
+- 群消息、图片、群文件只留在这台机器和用户自己的 Muse 空间里，不要发到别处。
+- 机器休眠或到了时长上限，命令会失败：先 resume 这台机器再重试一次。QQ 会话会保留，不用重新扫码。
 
-- **同步**：每 30 分钟自动跑一次（`space.json` 里的 managedCronJobs），页面点刷新是手动跑一次。流程按 [SPACE-UI.md §4](SPACE-UI.md#4-同步和导入)：先跑 `node src/main.mjs health --json` 查监听器健康，再跑 `node src/main.mjs new --since <游标> --text --settle 10` 读游标之后的新消息，AI 逐条判断是不是待办或活动，总结成标题、一句话待办、截止时间；去重后只新增导入，绝不碰已有的打勾、编辑和日历标记；删掉的不再回来；游标只在有导入时才推进。同步细节（消息格式、游标、撤回、Webhook）见 [SPACE.md](SPACE.md)。
-- **待命助手**：打开页面即预热一个待命 agent（冷启动提前跑完），每 5 秒轮询后端有没有命令，待命约 3 分钟，页面开着时轮次结束自动再唤一个。状态栏最前面显示「助手启动中 / 助手已就位」。这期间点加入/移出日历和手动点同步，直接由待命助手接走执行，不用再等冷启动。自动的那每 30 分钟一次同步页面没打开、没有待命，只能自己现起一个 agent。
-- **日历**：空间后端够不到手机日历，只能走 agent。加入/移出操作挂起（pending）60 秒无回音就判失败，卡片回滚并显示原因，按钮可立即重试。创建成功后把返回的事件 id 存下来，移出时按这个 id 删。用户在手机日历里删了事件时，移出、挪动、删除按找不到处理，不报错。
-- **健康与抽查**：同步前跑 `health --json`（不正常时提醒用户）；每周跑一次 `node src/main.mjs review --days 7 --known -` 抽查可能漏掉的通知。
+## 1. 一次问清楚 【停：问用户】
 
-## 5. 部署完检查清单
+一次性告诉用户下面几点，问齐，等他确认：
 
-- `health` 正常，在听 N 个群。
-- 空间页面打开，状态栏显示「助手已就位」。
-- 点一次同步，有新消息能进来，旧的勾和日历标记没动。
-- 点一次加入日历，手机日历里出现事件；再点移出，事件消失，没有重复。
-- 删一条待办，下次同步不再把它导回来。
+1. **用 QQ 小号。** 这是非官方挂接，账号有被限制或封禁的风险。同一个号同一时间只能登录一个电脑端：这台机器登录后，用户其他电脑上的 QQ 会被踢下线。
+2. **扫码要两样东西**：一部登录了这个 QQ 号的手机，和另一块能显示图片的屏幕（电脑、平板）。用手机 QQ 的「扫一扫」对准屏幕上的二维码。**不能**用同一部手机扫自己屏幕上的图，也不能从相册识别，QQ 会拒绝。
+3. **InstaBox 连接器**已经连好（没有就先让用户连上）。
+4. **要读哪些群**：可以登录后看着群列表再选（第 5 步），不要默认全读。
+5. **手机日历**：是否已在 Muse 里配对手机。确认用户用的日历和你能调用的日历工具是同一套。
+6. 时区默认北京时间（Asia/Shanghai）。全天事件用截止日当天的 UTC 零点（[SPACE-UI.md §2](SPACE-UI.md#2-后端接口) 时区硬规则）。
+
+## 2. 准备 InstaBox 机器
+
+用 InstaBox 新建一台机器，或者用用户指定的机器。能选配置时选：Debian 12/13 或 Ubuntu 22.04/24.04，x64 或 arm64，至少 2 核、4 GB 内存、10 GB 磁盘（实测读 43 个群时整机用约 1 GB 内存，见 README「资源占用」）。
+
+```bash
+uname -m; . /etc/os-release && echo "$ID $VERSION_ID"; node -v 2>/dev/null || echo "no node"; git --version 2>/dev/null || echo "no git"
+[ "$(id -u)" = 0 ] && echo root || (sudo -n true && echo sudo-ok || echo no-sudo)
+```
+
+- **成功判据**：`x86_64` 或 `aarch64`；`debian` 或 `ubuntu`；`root` 或 `sudo-ok`。
+- Node.js 不是 v22 以上，或者没有 git 时安装（root 用户去掉 `sudo`）：
+
+  ```bash
+  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  sudo apt-get install -y nodejs git
+  ```
+
+- **失败时**：不是 Debian/Ubuntu，或者没有 root 也没有 sudo：换一台机器。
+
+## 3. 安装并启动监听器
+
+```bash
+cd ~ && ( [ -d openmuse-qq ] || git clone https://github.com/Bigcheese18/openmuse-qq.git ) && cd openmuse-qq && pwd
+bash scripts/install.sh
+```
+
+`install.sh` 会装系统依赖（Xvfb、截屏用的 `xwd`、读 PDF/Office 文字的工具等），把 Linux QQ 装到 `/opt/QQ`，编译原生引导器，最后运行 `doctor`。要几分钟。
+
+- **成功判据**：最后一行是 `[openmuse-qq] 装好了…`；`doctor` 输出的 JSON 里 `qq` 有 `version`，`native.ready` 是 `true`。
+- **失败时**：下载 QQ 失败说明这台机器访问不了腾讯的下载服务器，请用户给一个 Linux QQ 的 `.deb` 地址，运行 `QQ_DEB_URL=<地址> bash scripts/install.sh`；其他报错把最后 20 行发给用户，停下。
+
+然后启动：
+
+```bash
+bash scripts/service.sh start
+sleep 30; tail -n 20 data/run.log
+```
+
+`service.sh` 在后台运行 `scripts/run.sh`（虚拟屏幕 + QQ + 消息采集），异常退出 10 秒后自动重启，日志在 `data/run.log`。
+
+- **成功判据**：日志里有 `已挂接 QQ`。
+- **失败时**：35 秒还没有 `已挂接 QQ`，看日志里以 `native` 开头的行和 `data/qq.log` 的最后 20 行，发给用户，停下。
+
+## 4. 扫码登录 【停：问用户】
+
+```bash
+node src/main.mjs qr
+```
+
+它把虚拟屏幕截成 PNG（默认 `data/qr.png`），输出两行：图片的完整路径，和 `# state=…`。
+
+1. **马上**用 InstaBox 的文件接口把这张图取回来，在对话里显示给用户。二维码大约 2 分钟过期，动作要快。
+2. 告诉用户：打开手机 QQ →「扫一扫」→ 对准**另一块屏幕**上的这张图 → 在手机上确认登录。
+3. 每 10 秒检查一次，最多 3 分钟：
+
+   ```bash
+   grep -o '"state": *"[a-z_]*"' data/status.json; grep -E '已登录|已挂接' data/run.log | tail -n 2
+   ```
+
+- **成功判据**：`"state": "online"`，日志里有 `QQ <号> 已登录，开始保存…的消息`。
+- **失败时**：
+  - 用户说过期了、扫不出来，或者 3 分钟还没登录上：`bash scripts/service.sh restart`，等 30 秒，重新 `node src/main.mjs qr`，再取图显示一次。
+  - 截图上没有二维码，或者扫码后一直转圈、提示网络错误：这台机器连不上 QQ 的登录服务器（见 [DEPLOY.md「选择机器」](DEPLOY.md#选择机器)）。换一台 InstaBox 机器，从第 2 步重来。
+  - 截图上是一个需要点击的按钮或弹窗，不是二维码：把截图发给用户说明情况。这种情况需要用 VNC 点击（DEPLOY.md 第 2 节），超出本清单范围，停下。
+
+## 5. 选择读取的群 【停：问用户】
+
+```bash
+node src/main.mjs groups
+```
+
+输出 `群号 | 群名 | 人数 | 在收/不收`，最后一行是 `TOTAL N`。提示还没有群时等 30 秒再试（QQ 登录后才推送群列表）。把群名和人数列给用户，问要读哪几个，然后：
+
+```bash
+node src/main.mjs watch <群号1> <群号2> …     # 列出全部要读的群；确实要全读才用 --all
+node src/main.mjs health
+```
+
+- **成功判据**：`watch` 输出 `已保存：读取 N 个群` 和 `正在运行的程序（PID …）已按新名单读取`；`health` 第一行是 `状态：正常`。
+
+## 6. 在 Muse 里重建空间（`space/backend/` + `space/frontend/`）
+
+新建一个 Muse 空间（web_fullstack，TypeScript），名称「QQ群待办监听」，记下它的 slug，记作 `<SLUG>`。仓库里的两份快照就是作者线上空间的源码（2026-11-29 原样复制），各目录的文件说明见 [space/backend/README.md](../space/backend/README.md) 和 [space/frontend/README.md](../space/frontend/README.md)。
+
+1. **后端**：`space/backend/server/actions.ts`、`schema.ts` 放进空间的 `server/src/`；`space/backend/drizzle/` 的 0001~0011 号迁移**按编号顺序**全部应用；`space/backend/space.json` 照搬名称、runtime、入口 `client/dist/index.html` 和 `managedCronJobs`（每 30 分钟执行一次 `requestSync`）。
+2. **前端**：`space/frontend/client/` 放进空间的 `client/`，`package.json`、`tsconfig.base.json`、`server/tsconfig.json` 一并对齐。`@hatch/space-sdk` 由平台提供（`file:` 指向平台运行时），不要从 npm 装。页面经 `createActionClient` 按动作名直接调后端，不走 HTTP。
+3. **换掉作者自己的值**：源码里写的是作者的机器、目录和空间。全部查找替换（只出现在字符串、注释和元信息里）：
+
+   | 原文 | 出现在 | 换成 |
+   | --- | --- | --- |
+   | `/data/home/openmuse-qq` | `actions.ts` 交给 agent 的任务说明 | `<DIR>` |
+   | `ev`（「InstaBox 机器 ev」「在 ev 上执行」、`host` 的默认值 `"ev"`） | `actions.ts` | `<HOST>` |
+   | `qqqun-dai-ban-jian-ting-2` | `actions.ts`、`space.json`、`client/index.html`、`package.json` | `<SLUG>` |
+
+4. **构建并先验本地闭环**：构建通过后打开页面，能手动加一条待办、打勾、删除，再继续。
+
+`space/index.html` 是独立的单文件演示版（自带演示数据），不是线上空间，**不要**拿它替换 React 前端。
+
+- **成功判据**：页面能打开，加 / 勾 / 删待办正常，没有报错。
+
+## 7. 接线：同步、待命、日历
+
+后端动作都已实现，你要确认 agent 那一侧的流程跑得通。逐项的做法（同步的 5 个步骤、待命助手的轮询、日历的建删和回报、群名单保存）写在 [space/frontend/README.md「第三步：接线」](../space/frontend/README.md#第三步接线接口与-agent-流程)，这里只列要点：
+
+- **同步**：`requestSync` 只发起、立即返回，由 agent 在 `<HOST>` 上依次执行 `node src/main.mjs health --json` 和 `node src/main.mjs new --since <游标> --text --settle 10`（`more=true` 就续读），按 [SPACE-UI.md §4](SPACE-UI.md#4-同步和导入) 的结构化规则逐条判断，用 InstaBox 文件接口取回需要看的图片和文件，经 `updateListenerState` 写回 `data/status.json`、`data/groups.json`，最后调一次 `importJudgedTodos`（只新增，删过的永不再导入）。不要用旧的 `importListenerTodos`。
+- **待命助手**：页面打开时 `warmUpAgent` 预热一个 agent，每 5 秒 `pollAgentCommands` 领命令，待命约 3 分钟，状态经 `getAgentStatus` 显示「助手启动中 / 助手已就位」。被唤作待命时，领到命令立刻执行并回报，没命令就轮询到轮次结束。
+- **日历**：`requestCalendar` / `requestCalendarBatch` 记 pending 并派 agent；你在用户真实日历里建/删事件（先查重），再调 `confirmCalendar` 回报成败和事件 ID。60 秒没有回报就判失败，所以日历命令要优先办。
+- **群名单**：`saveGroups` 存为待应用并派 agent；你在 `<HOST>` 上执行 `node src/main.mjs watch …`，再 `updateListenerState` 回写。
+- **定时同步**：确认 managedCronJobs 已生效（每 30 分钟 `requestSync`）。定时同步时没有待命助手，冷启动照付，属正常。
+
+## 8. 部署完的验收
+
+请用户在一个在读的群里（最好是只有自己和小号的测试群）发一条「测试 作业 明天交」，然后逐项检查：
+
+- [ ] 机器上 `node src/main.mjs health` 正常，`node src/main.mjs new --text --hours 1 | tail -n 5` 里有这条测试消息（这条命令只读，不动空间里保存的游标）。
+- [ ] 打开空间页面，等到「助手已就位」；点「刷新」触发同步：测试消息变成待办，已有的行不变；再同步一次不重复导入。同步带 `--settle 10`，最近 10 分钟的消息留到下一次，所以测试待办可能要等下一次同步才出现。
+- [ ] 状态栏显示「在听」和群数；「读取哪些群」能列出第 5 步选的群；改一次名单保存，几分钟后 `node src/main.mjs groups` 与页面一致。
+- [ ] 删掉测试待办，下次同步不再把它导回来。
+- [ ] 配对了手机时：点一条待办的「加入日历」，手机日历里出现事件、卡片变「已在日历」；再「移出」，事件消失，没有重复。
+- [ ] 运行记录里有同步（和日历）的条目。
+
+哪项没验到就如实说哪项。
+
+## 9. 向用户报告
+
+按这个格式（不要贴群消息原文）：
+
+```
+QQ 群待办已部署
+- 监听器：InstaBox 机器 <HOST>，目录 <DIR>，QQ 已登录，在读 N 个群
+- 空间：QQ群待办监听（<SLUG>），每 30 分钟自动同步，页面上也可以点「刷新」
+- 验收：<逐项结果，没验到的说明原因>
+- 需要你做的：别在其他电脑上登录这个 QQ 号（会把这台机器踢下线）；被踢或登录失效时，告诉我「重新扫码」
+```
+
+---
+
+## 日常运维（同步时 Muse 自己处理）
+
+每次同步先跑 `node src/main.mjs health`，按结果处理；同一个问题不要每 30 分钟提醒一次：
+
+| health 的问题 | 做什么 |
+| --- | --- |
+| 程序没有在运行 | 机器重启过：`bash scripts/service.sh start`，30 秒后再跑 `health` |
+| QQ 被踢下线 / 在等待登录 | 告诉用户需要重新扫码，按第 4 步重来（`service.sh restart` → `qr` → 显示 → 等登录） |
+| 磁盘剩不到 2 GB | 在 `config/openmuse-qq.json` 里设 `"mediaKeepDays": 7`，然后 `bash scripts/service.sh restart` |
+| 读取的群很久没有新消息 | 先确认群里确实没人说话，再提醒用户 |
+
+每周一次：`node src/main.mjs review --days 7 --known -` 抽查可能漏掉的通知（[SPACE.md](SPACE.md#抽查可能漏掉的通知)）。
+
+更新监听器到仓库最新版：
+
+```bash
+cd <DIR> && git pull && SKIP_QQ=1 bash scripts/install.sh && bash scripts/service.sh restart
+```
+
+## 禁止
+
+- 用户确认第 1 节之前，不要开始安装或登录。
+- 不要把群消息、图片、群文件、`data/` 目录发到 InstaBox 机器和用户自己的 Muse 空间以外的地方。
+- 导入待办只新增，不覆盖用户改过、打过勾、加了日历、删掉的记录（SPACE-UI.md 第 4 节「只新增，不覆盖」）。
+- 不要改页面的界面习惯（SPACE-UI.md 第 1 节「页面行为（用户定）」）。
+- 不要改 `scripts/`、`src/`、`native/` 里的代码来绕过某个失败；把失败原因告诉用户。
 
 ## 附：快照说明
 
 - `space/backend/`、`space/frontend/` 是只读快照，真源是线上空间本身。改这里不会影响线上页面；空间有更新时，整份覆盖同步一次。
-- `space/index.html` 是独立的单文件演示版页面，不是线上空间（线上是同一设计的 React 移植版）。想直接用浏览器打开看演示用它；要完整接线按上面第 3 节重建空间。
+- `space/index.html` 是独立的单文件演示版页面，不是线上空间。想直接用浏览器打开看演示用它；要完整部署按第 6 节重建空间。

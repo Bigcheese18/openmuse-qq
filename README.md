@@ -9,13 +9,13 @@
 
 在 Muse 里连好 InstaBox 连接器，然后发一句话：
 
-> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 MUSE_DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台机器跑监听器，再建一个「QQ群待办监听」空间。
+> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台机器跑监听器，再建一个「QQ群待办监听」空间。
 
-Muse 会按 [MUSE_DEPLOY.md](MUSE_DEPLOY.md) 执行：开机器 → 安装 → 启动 → 把二维码截图发给你扫 → 选群 → 建空间 → 首次同步和验证。你只需要：
+Muse 会按 [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) 执行：开机器 → 安装 → 启动 → 把二维码截图发给你扫 → 选群 → 建空间 → 接线 → 验收。你只需要：
 
 1. 准备一个 QQ 小号，并确认知道封号风险；
 2. 用手机 QQ 的「扫一扫」扫 Muse 发来的二维码截图。截图要显示在**另一块屏幕**上（电脑、平板），不能用同一部手机扫自己屏幕上的图；
-3. 告诉 Muse 要读哪些群。
+3. 告诉 Muse 要读哪些群；想用「加入日历」的话，先在 Muse 里配对自己的手机。
 
 **为什么是 InstaBox 机器，不是 VPS**：Muse 空间的后端连不上任何机器，每次同步都是派 Muse 的 agent 通过 InstaBox 连接器在机器上执行命令、取回消息和图片。Muse 没有 SSH，连不上你自己的 VPS，所以给 Muse 用的监听器只能装在 InstaBox 机器上。VPS / Docker 方式适合能 SSH 的 AI 或手动部署，见下面的「快速开始」和 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -128,7 +128,7 @@ node src/main.mjs watch 123456789 987654321
 
 | 文档 | 内容 |
 | --- | --- |
-| [MUSE_DEPLOY.md](MUSE_DEPLOY.md) | 给 Muse 的一句话部署清单：InstaBox 机器上的安装、扫码登录、选群，以及空间的搭建和验证 |
+| [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) | 给 Muse 的一句话部署清单：InstaBox 机器上的安装、扫码登录、选群，空间的重建、接线和验收 |
 | [docs/SPACE.md](docs/SPACE.md) | 读取消息的方法（`new` 命令和游标）、全部输出文件的格式、Webhook |
 | [docs/SPACE-UI.md](docs/SPACE-UI.md) | 待办页面需要的后端接口、字段、同步和导入规则、每个按钮调用的接口 |
 | [space/index.html](space/index.html) | 待办页面：单个文件，不用构建；直接用浏览器打开就是演示模式 |
