@@ -27,7 +27,7 @@
 ```
 
 - **Muse 自己的机器跑不了监听器**（2026-11-30 实测）。它出网只走代理、只放行 443 端口的 HTTPS。QQ 登录要直连的 `ssl.ptlogin2.qq.com`、`api.q.qq.com` 12 秒超时、0 字节，同一台机器上 GitHub 不到 1 秒就通。install.sh、doctor、挂接都正常，登录窗口却显示「网络连接已断开 请检查网络设置」，二维码出不来。这台机器还会被换掉，装好的 QQ 和登录状态都留不住。
-- 所以监听器装在一台能直连 QQ、一直开着的机器上。目前跑通的只有 **InstaBox 云沙盒**（作者的 `ev`）：agent 用 **InstaBox 连接器**在上面执行命令，取文件用它的文件接口。
+- 所以监听器装在一台能直连 QQ、一直开着的机器上。目前跑通的只有 **InstaBox 云沙盒**（作者的那台就是普通的 InstaBox 机器，`ev` 是起的名字；用户新开一台，名字随便起）：agent 用 **InstaBox 连接器**在上面执行命令，取文件用它的文件接口。
 - 空间后端不能主动连接任何机器。同步、群名单、运行状态、日历都是后端派 Muse 的 agent 去做，agent 做完再调后端动作回报（第 7 节）。
 - 部署完以后，每 30 分钟的定时同步也是派出去的 agent 通过 InstaBox 连接器上去读新消息，没有人在旁边。
 - 用户自己的 VPS（走 SSH）是还没跑通过的备选，见第 1 节第 3 条。Docker、SSH 隧道 + VNC 的部署方式留给人工，见 [DEPLOY.md](DEPLOY.md)。
@@ -163,7 +163,7 @@ node src/main.mjs health
 
 1. **后端**：`space/backend/server/actions.ts`、`schema.ts` 放进空间的 `server/src/`；`space/backend/drizzle/` 的 0001~0011 号迁移**按编号顺序**全部应用；`space/backend/space.json` 照搬名称、runtime、入口 `client/dist/index.html` 和 `managedCronJobs`（每 30 分钟执行一次 `requestSync`）。
 2. **前端**：`space/frontend/client/` 放进空间的 `client/`，`package.json`、`tsconfig.base.json`、`server/tsconfig.json` 一并对齐。`@hatch/space-sdk` 由平台提供（`file:` 指向平台运行时），不要从 npm 装。页面经 `createActionClient` 按动作名直接调后端，不走 HTTP。
-3. **换掉作者自己的值**：源码里写的是作者的机器、目录和空间（作者用的是 InstaBox 云沙盒 `ev`）。按下表查找替换（只出现在字符串、注释和元信息里）：
+3. **换掉作者自己的值**：源码里写的是作者的机器、目录和空间（作者那台 InstaBox 机器起名叫 `ev`）。按下表查找替换（只出现在字符串、注释和元信息里）：
 
    | 原文 | 出现在 | 换成 |
    | --- | --- | --- |

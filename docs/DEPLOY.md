@@ -16,7 +16,7 @@
 
 | 机器 | 能否使用 | 说明 |
 | --- | --- | --- |
-| 给 Muse 用 | 用 InstaBox 云沙盒 | 目前唯一跑通的（作者的 `ev`），Muse 通过 InstaBox 连接器操作，按 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 部署。用自己的 VPS 让 Muse 走 SSH 还没跑通过 |
+| 给 Muse 用 | 用 InstaBox 云沙盒 | 目前唯一跑通的（作者的那台 InstaBox 机器，名字叫 `ev`），Muse 通过 InstaBox 连接器操作，按 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 部署。用自己的 VPS 让 Muse 走 SSH 还没跑通过 |
 | Muse 自己的机器 | 不行 | 出网只走代理、只放 443，QQ 登录服务器连不上，登录窗口显示「网络连接已断开」（2026-11-30 实测）；机器还会被换掉 |
 | 有 Docker 的 VPS 或服务器 | 可以 | 用 Docker 方式（第 4 节），也可以用脚本方式 |
 | 不能运行 Docker 的容器或沙盒 | 可以 | 用脚本方式（第 3 节） |
