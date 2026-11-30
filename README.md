@@ -5,25 +5,23 @@
 > [!WARNING]
 > 非官方项目，与腾讯无关。挂接 QQ 客户端可能违反《QQ 软件许可及服务协议》，账号有被限制或封禁的风险。建议使用小号，风险自负。
 
-## 一句话部署到 Muse
+## 交给 Muse 部署
 
-监听器要装在一台常开的 Linux 机器上：你自己的 VPS，或者 InstaBox 云沙盒，二选一。然后给 Muse 发一句话。
+先说结论：**Muse 自己的机器上跑不了监听器。** Muse 的机器出网只走代理、只放行 443 端口的 HTTPS，QQ 登录要直连的腾讯服务器连不上。2026-11-30 在 Muse 上实测：安装、挂接都正常，登录窗口却显示「网络连接已断开」，二维码出不来。Muse 的机器还会被换掉，装好的 QQ 和登录状态都留不住。
 
-用 VPS，把登录信息一起发过去：
+所以监听器要跑在一台能直连 QQ、一直开着的机器上。目前跑通的只有 **InstaBox 云沙盒**：作者的机器 `ev` 从 2026-11-28 起在线，读 43 个群。Muse 空间的后端连不上任何机器，每 30 分钟的同步是派 agent 通过 InstaBox 连接器上去读新消息。
 
-> 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：监听器装在我的 VPS 上（IP：…，SSH 端口：22，账号：root，密码：…），再建一个「QQ群待办监听」空间。
-
-用云沙盒，先在 Muse 里连好 InstaBox 连接器：
+这也不是字面上的一键：Muse 照着清单一步步搭，机器要有，码要你本人扫。在 Muse 里连好 InstaBox 连接器，然后发一句话：
 
 > 按 https://github.com/Bigcheese18/openmuse-qq 仓库里的 docs/MUSE-DEPLOY.md，帮我部署 QQ 群待办：用 InstaBox 开一台云沙盒跑监听器，再建一个「QQ群待办监听」空间。
 
-Muse 会按 [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) 执行：登录机器 → 安装 → 启动 → 把二维码截图发给你扫 → 选群 → 建空间 → 接线 → 验收。你只需要：
+Muse 会按 [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) 执行：开机器 → 测网络 → 安装 → 启动 → 把二维码截图发给你扫 → 选群 → 建空间 → 接线 → 验收。你只需要：
 
 1. 准备一个 QQ 小号，并确认知道封号风险；
 2. 用手机 QQ 的「扫一扫」扫 Muse 发来的二维码截图。截图要显示在**另一块屏幕**上（电脑、平板），不能用同一部手机扫自己屏幕上的图；
 3. 告诉 Muse 要读哪些群；想用「加入日历」的话，先在 Muse 里配对自己的手机。
 
-**为什么要 VPS 或云沙盒**：Muse 空间里跑不了 QQ，空间的后端也连不上任何机器。所以监听器装在一台常开的 Linux 机器上，Muse 部署时登录这台机器（VPS 用 SSH，云沙盒用 InstaBox 连接器）。之后每 30 分钟同步一次，也是派 agent 用同样的方式登录上去读新消息。VPS 的账号要是 root 或者能用 sudo。密码会留在 Muse 的对话记录里，清单要求 Muse 尽量改用密钥登录，部署完你可以把密码改掉。
+想用自己的 VPS：清单里留了 SSH 这条路（你把 IP、端口、账号和密码给 Muse），但还没跑通过。Muse 出网只放 443，SSH 默认的 22 端口多半也连不上；清单会先测，连不上就改用云沙盒。
 
 想自己动手部署，见下面的「快速开始」和 [docs/DEPLOY.md](docs/DEPLOY.md)。
 
@@ -136,7 +134,7 @@ node src/main.mjs watch 123456789 987654321
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) | 给 Muse 的一句话部署清单：VPS 或云沙盒上的安装、扫码登录、选群，空间的重建、接线和验收 |
+| [docs/MUSE-DEPLOY.md](docs/MUSE-DEPLOY.md) | 给 Muse 的部署清单：InstaBox 云沙盒上的测网络、安装、扫码登录、选群，空间的重建、接线和验收 |
 | [docs/SPACE.md](docs/SPACE.md) | 读取消息的方法（`new` 命令和游标）、全部输出文件的格式、Webhook |
 | [docs/SPACE-UI.md](docs/SPACE-UI.md) | 待办页面需要的后端接口、字段、同步和导入规则、每个按钮调用的接口 |
 | [space/index.html](space/index.html) | 待办页面：单个文件，不用构建；直接用浏览器打开就是演示模式 |
@@ -149,7 +147,7 @@ node src/main.mjs watch 123456789 987654321
 - 本项目新写的部分（消息转文本、合并转发、图片、群公告、撤回、群列表）已在真实账号上跑通过：2026-11-28 在 InstaBox 机器上，Linux QQ 3.2.34-53644，QQ 号 2123862754，扫码登录后上线，消息实时流入，43 个群在读。首次部署时仍请按 [docs/DEPLOY.md](docs/DEPLOY.md#7-上线检查) 的上线检查逐项确认。
 - 群文件下载、合并转发里的图片、群公告图片、主动补收历史消息是之后加的，还没有在真实账号上跑过，上线检查里有对应的项目。从文件中提取文字的部分用真实的 Word、Excel、PowerPoint（新旧格式）、PDF 和 GBK 编码的文本文件测试过。
 - 安装和启动脚本在 Ubuntu 24.04 上实测过，下载 QQ 安装包这一步除外。Docker 镜像还没有完整构建过。
-- `scripts/service.sh` 和截屏扫码的 `qr` 命令是为 Muse 一句话部署新加的：截屏转 PNG 有自动测试，但还没有在真实的 QQ 登录界面上跑过，首次使用时请确认截图里能看到二维码。
+- `scripts/service.sh` 和截屏扫码的 `qr` 命令是为交给 Muse 部署新加的：截屏转 PNG 有自动测试，但还没有在真实的 QQ 登录界面上跑过，首次使用时请确认截图里能看到二维码。
 
 ## 资源占用
 

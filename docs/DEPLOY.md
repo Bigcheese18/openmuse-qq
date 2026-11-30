@@ -2,7 +2,7 @@
 
 > 目标：让 openmuse-qq 常驻运行，持续保存选定群的消息，供 AI 助手读取。
 > 部署出来的只有一个后台服务，没有界面；只有首次登录时需要人用手机 QQ 扫码。
-> 给 Muse 用：不用看这篇，把 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 交给 Muse，它会登录你的 VPS（或开一台 InstaBox 云沙盒），按那份清单部署。
+> 给 Muse 用：不用看这篇，把 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 交给 Muse，它会开一台 InstaBox 云沙盒，按那份清单部署。监听器不能装在 Muse 自己的机器上，见下面「选择机器」。
 
 ## 1. 准备
 
@@ -16,16 +16,25 @@
 
 | 机器 | 能否使用 | 说明 |
 | --- | --- | --- |
-| 给 Muse 用 | VPS 或 InstaBox 云沙盒 | VPS：把 IP、SSH 端口、账号和密码给 Muse，它用 SSH 登录；云沙盒：Muse 通过 InstaBox 连接器操作。按 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 部署 |
+| 给 Muse 用 | 用 InstaBox 云沙盒 | 目前唯一跑通的（作者的 `ev`），Muse 通过 InstaBox 连接器操作，按 [MUSE-DEPLOY.md](MUSE-DEPLOY.md) 部署。用自己的 VPS 让 Muse 走 SSH 还没跑通过 |
+| Muse 自己的机器 | 不行 | 出网只走代理、只放 443，QQ 登录服务器连不上，登录窗口显示「网络连接已断开」（2026-11-30 实测）；机器还会被换掉 |
 | 有 Docker 的 VPS 或服务器 | 可以 | 用 Docker 方式（第 4 节），也可以用脚本方式 |
 | 不能运行 Docker 的容器或沙盒 | 可以 | 用脚本方式（第 3 节） |
 | 会定时休眠的机器 | 可以 | 需要外部定时唤醒。休眠期间的消息在唤醒后由 QQ 补推，`maxAgeMinutes`（默认 24 小时）以内的都会保存 |
-| 出站必须走代理的机器 | 可能不行 | 实测过一台这样的机器：QQ 登录用的 `ssl.ptlogin2.qq.com`、`api.q.qq.com` 在 TLS 握手后没有响应。先按第 2 节验证 |
+| 出站必须走代理的机器 | 基本不行 | 实测过：QQ 登录用的 `ssl.ptlogin2.qq.com`、`api.q.qq.com` 在 TLS 握手后没有响应；2026-11-30 在 Muse 的机器上又测了一次，12 秒超时、0 字节。先按第 2 节测网络 |
 | 出口 IP 与他人共用的机器 | 可能受限 | QQ 的风控可能更严格，先按第 2 节验证 |
 
 ## 2. 验证登录
 
-在新机器上，先确认 QQ 能登录，再做其他事情。用脚本方式最简单：
+在新机器上，先确认 QQ 能登录，再做其他事情。先花几秒测网络：
+
+```bash
+for h in ssl.ptlogin2.qq.com api.q.qq.com; do curl -sS -o /dev/null -m 12 -w "$h %{http_code} %{time_total}s\n" "https://$h/" || echo "$h 不通"; done
+```
+
+两行都是三位状态码（数字是多少不重要）才往下走。出现 `000` 或「不通」，这台机器连不上 QQ 登录服务器，装上 QQ 也只会显示「网络连接已断开」，直接换机器。
+
+然后用脚本方式安装，这样最简单：
 
 ```bash
 scripts/install.sh
@@ -46,7 +55,7 @@ node src/main.mjs qr
 也可以用 VNC 直接看 QQ 窗口：`OPENMUSE_VNC=1 OPENMUSE_VNC_PASSWORD=换个密码 scripts/run.sh`，先 `ssh -L 5900:127.0.0.1:5900 …`，再连接 `localhost:5900`。
 
 - 二维码能显示，扫码后日志出现 `QQ <号> 已登录`：这台机器可以使用。
-- 二维码加载不出来，或者扫码后一直转圈、提示网络错误：网络不通，换一台机器。QQ 自己的输出在 `data/qq.log`。
+- 二维码加载不出来（比如登录窗口显示「网络连接已断开 请检查网络设置」），或者扫码后一直转圈、提示网络错误：网络不通，换一台机器。QQ 自己的输出在 `data/qq.log`。
 - 启动 35 秒内日志没有出现 `已挂接 QQ`：挂接失败，查看日志里以 `native` 开头的行。
 
 ## 3. 安装：脚本方式
